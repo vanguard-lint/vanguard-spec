@@ -127,3 +127,40 @@ func TestIDGrammar(t *testing.T) {
 		}
 	}
 }
+
+func TestDocRootsDecoded(t *testing.T) {
+	cfg, err := Decode([]byte(
+		"version: 1\n" +
+			"doc_roots:\n" +
+			"  - path: docs/design\n" +
+			"  - path: guides\n" +
+			"    discovery: [\"**/*.md\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.DocRoots) != 2 {
+		t.Fatalf("doc_roots = %+v", cfg.DocRoots)
+	}
+	if cfg.DocRoots[0].Path != "docs/design" || cfg.DocRoots[0].Discovery != nil {
+		t.Fatalf("root[0] = %+v", cfg.DocRoots[0])
+	}
+	if cfg.DocRoots[1].Path != "guides" || len(cfg.DocRoots[1].Discovery) != 1 {
+		t.Fatalf("root[1] = %+v", cfg.DocRoots[1])
+	}
+}
+
+func TestDocRootsGrammarFatals(t *testing.T) {
+	cases := []struct{ name, yaml string }{
+		{"empty path", "version: 1\ndoc_roots:\n  - path: \"\"\n"},
+		{"absolute", "version: 1\ndoc_roots:\n  - path: /etc/specs\n"},
+		{"windows drive", "version: 1\ndoc_roots:\n  - path: C:/specs\n"},
+		{"escape", "version: 1\ndoc_roots:\n  - path: ../outside\n"},
+		{"duplicate after normalization", "version: 1\ndoc_roots:\n  - path: docs\n  - path: ./docs/\n"},
+		{"bad per-root glob", "version: 1\ndoc_roots:\n  - path: docs\n    discovery: [\"../x/**\"]\n"},
+	}
+	for _, tc := range cases {
+		if _, err := Decode([]byte(tc.yaml)); err == nil {
+			t.Errorf("%s: must fail closed", tc.name)
+		}
+	}
+}

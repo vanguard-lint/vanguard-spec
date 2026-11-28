@@ -45,7 +45,7 @@ func (e *Engine) Observe(req ObserveRequest) (*Result, error) {
 	} else {
 		doc := docByID(e.Docs, req.DocID)
 		if doc == nil {
-			return nil, usageError("no document with id %q — documents live under .vanguard/docs/", req.DocID)
+			return nil, usageError("no document with id %q — documents live under .vanguard/docs/ and any declared doc_roots", req.DocID)
 		}
 		targets = []*docmodel.Doc{doc}
 	}
@@ -271,7 +271,11 @@ func (e *Engine) attest(doc *docmodel.Doc, at time.Time) (lockfile.Entry, *refus
 		// target's (the v1 decoupled-refusal bug asked the wrong repo).
 		// No store repository → skipped, as in 0.3.0.
 		if e.StoreProv != nil {
-			if status, err := e.StoreProv.FileStatus(storeRelDoc(filepath.Dir(e.StoreDir), e.StoreDir, doc.RelPath)); err == nil && status != "clean" {
+			docPath := doc.RepoPath
+			if docPath == "" {
+				docPath = storeRelDoc(filepath.Dir(e.StoreDir), e.StoreDir, doc.RelPath)
+			}
+			if status, err := e.StoreProv.FileStatus(docPath); err == nil && status != "clean" {
 				return lockfile.Entry{}, &refusal{
 					bit:    BitFatal,
 					reason: "document not committed",

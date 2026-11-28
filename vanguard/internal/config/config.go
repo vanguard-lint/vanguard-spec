@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/vanguard-lint/vanguard/internal/duration"
@@ -25,6 +27,7 @@ const DefaultBindingTimeout = 600 * time.Second
 type Config struct {
 	Version            int
 	Discovery          []string
+	DocRoots           []DocRoot // additional discovery roots beside .vanguard/docs
 	TargetPath         string
 	Targets            map[string]string // named targets: name -> local path
 	ClockSkewTolerance time.Duration
@@ -32,6 +35,14 @@ type Config struct {
 	Formats            map[string]string
 	//warnings captured at load
 	Warnings []string
+}
+
+// DocRoot is one additional discovery root declared under doc_roots — a
+// repository-relative directory outside the store whose documents are full
+// documents. Discovery is nil when the entry inherits the global globs.
+type DocRoot struct {
+	Path      string
+	Discovery []string
 }
 
 // Binding is one allowlisted verification command. Raw commands live only
@@ -50,6 +61,7 @@ type rawConfig struct {
 	Target *struct {
 		Path string `yaml:"path"`
 	} `yaml:"target"`
+	DocRoots           *[]rawDocRoot         `yaml:"doc_roots"`
 	Targets            map[string]string     `yaml:"targets"`
 	ClockSkewTolerance string                `yaml:"clock_skew_tolerance"`
 	Bindings           map[string]rawBinding `yaml:"bindings"`
@@ -60,6 +72,11 @@ type rawBinding struct {
 	Cmd     []string `yaml:"cmd"`
 	CWD     string   `yaml:"cwd"`
 	Timeout string   `yaml:"timeout"`
+}
+
+type rawDocRoot struct {
+	Path      string   `yaml:"path"`
+	Discovery []string `yaml:"discovery"`
 }
 
 // Load reads, decodes, defaults, and validates the config at path.
@@ -149,6 +166,25 @@ func Decode(data []byte) (*Config, error) {
 			return nil, err
 		}
 	}
+	if raw.DocRoots != nil {
+		seen := map[string]bool{}
+		for i, r := range *raw.DocRoots {
+			p, err := validateDocRootPath(r.Path)
+			if err != nil {
+				return nil, fmt.Errorf("doc_roots[%d].path: %w", i, err)
+			}
+			if seen[p] {
+				return nil, fmt.Errorf("doc_roots: duplicate path %q", r.Path)
+			}
+			seen[p] = true
+			for _, g := range r.Discovery {
+				if err := validateDiscoveryGlob(g); err != nil {
+					return nil, fmt.Errorf("doc_roots[%d] (%s): %w", i, p, err)
+				}
+			}
+			cfg.DocRoots = append(cfg.DocRoots, DocRoot{Path: p, Discovery: r.Discovery})
+		}
+	}
 	if raw.Bindings != nil {
 		cfg.Bindings = make(map[string]Binding, len(raw.Bindings))
 		for name, rb := range raw.Bindings {
@@ -191,6 +227,26 @@ func validateDiscoveryGlob(g string) error {
 		return fmt.Errorf("discovery glob: %w", err)
 	}
 	return nil
+}
+
+// validateDocRootPath keeps a doc_roots path repository-relative: empty,
+// absolute, and `..`-escaping paths are rejected. The result is normalized
+// to slash-separated clean form.
+func validateDocRootPath(p string) (string, error) {
+	if p == "" {
+		return "", fmt.Errorf("must not be empty")
+	}
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "\\") || strings.Contains(p, ":") {
+		return "", fmt.Errorf("%q: must be relative to the repository root", p)
+	}
+	clean := filepath.ToSlash(filepath.Clean(p))
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("%q: must not escape the repository root", p)
+	}
+	if strings.HasPrefix(clean, "/") {
+		return "", fmt.Errorf("%q: must be relative to the repository root", p)
+	}
+	return clean, nil
 }
 
 func contains(s, sub string) bool {

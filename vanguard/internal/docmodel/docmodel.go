@@ -41,13 +41,71 @@ type Doc struct {
 	Target   string // named target binding; "" = primary target
 	Watches  Watches
 	Bindings []string
-	RelPath  string // relative to docs/, slash-separated
+	RelPath  string // relative to its discovery root, slash-separated
+	// RepoPath is the path relative to the store's repository root
+	// (slash-separated), set only for documents discovered at an
+	// additional doc_roots root; primary-root documents keep "" and are
+	// addressed as ".vanguard/docs/<RelPath>" (as in 0.4.1).
+	RepoPath string
 	Format   string // markdown | json | yaml | dsl
 	Raw      []byte // full file bytes, BOM stripped
 	// PathGlobs are the canonical expanded watch globs.
 	PathGlobs []string
 	// ReviewAfter is the parsed review_after, zero when undeclared.
 	ReviewAfterSeconds float64
+}
+
+// DisplayPath is the user-facing file location: the repository-relative
+// path for additional-root documents, the root-relative path for
+// primary-root documents (unchanged from 0.4.1).
+func (d *Doc) DisplayPath() string {
+	if d.RepoPath != "" {
+		return d.RepoPath
+	}
+	return d.RelPath
+}
+
+// RootSpec is one discovery root handed to DiscoverAll: Dir is the
+// filesystem directory, Globs the include globs (already validated),
+// RepoRel the root's repository-relative path ("" for the primary root).
+type RootSpec struct {
+	Dir     string
+	Globs   []string
+	RepoRel string
+}
+
+// DiscoverAll discovers documents at every root in order — the primary
+// root first, additional roots in declared order, lexicographic within
+// each — and enforces id uniqueness across all roots combined. Warnings
+// and display paths of additional-root documents carry the root prefix.
+func DiscoverAll(roots []RootSpec, formats map[string]string) ([]Doc, []Warning, error) {
+	var all []Doc
+	var allWarnings []Warning
+	seen := map[string]string{} // id -> display path
+	for _, root := range roots {
+		docs, warnings, err := Discover(root.Dir, root.Globs, formats)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, w := range warnings {
+			if root.RepoRel != "" {
+				w.File = root.RepoRel + "/" + w.File
+			}
+			allWarnings = append(allWarnings, w)
+		}
+		for i := range docs {
+			d := &docs[i]
+			if root.RepoRel != "" {
+				d.RepoPath = root.RepoRel + "/" + d.RelPath
+			}
+			if prev, dup := seen[d.ID]; dup {
+				return nil, nil, fmt.Errorf("duplicate document id %q (%s and %s)", d.ID, prev, d.DisplayPath())
+			}
+			seen[d.ID] = d.DisplayPath()
+			all = append(all, *d)
+		}
+	}
+	return all, allWarnings, nil
 }
 
 // Warning is an advisory discovery note (file + reason — G8).

@@ -204,3 +204,73 @@ func TestYAMLAnchorInUserSectionStillFatal(t *testing.T) {
 		t.Fatal("anchors/aliases anywhere in a yaml document must stay fatal")
 	}
 }
+
+func TestDiscoverAllMultiRoot(t *testing.T) {
+	store := t.TempDir()
+	primary := filepath.Join(store, ".vanguard", "docs")
+	extra := filepath.Join(store, "docs", "design")
+	writeDoc(t, primary, "main.md", mdFront("main-doc"))
+	writeDoc(t, extra, "extra.md", mdFront("extra-doc"))
+	roots := []RootSpec{
+		{Dir: primary, Globs: []string{"**/*.md"}},
+		{Dir: extra, Globs: []string{"**/*.md"}, RepoRel: "docs/design"},
+	}
+	docs, warnings, err := DiscoverAll(roots, map[string]string{"md": "markdown"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %+v", warnings)
+	}
+	if len(docs) != 2 {
+		t.Fatalf("docs = %+v", docs)
+	}
+	// Primary root first; additional-root documents carry the repo path.
+	if docs[0].ID != "main-doc" || docs[0].RepoPath != "" {
+		t.Fatalf("docs[0] = %+v", docs[0])
+	}
+	if docs[0].DisplayPath() != "main.md" {
+		t.Fatalf("primary display path = %q, want main.md (0.4.1 behavior)", docs[0].DisplayPath())
+	}
+	if docs[1].ID != "extra-doc" || docs[1].RepoPath != "docs/design/extra.md" {
+		t.Fatalf("docs[1] = %+v", docs[1])
+	}
+	if docs[1].DisplayPath() != "docs/design/extra.md" {
+		t.Fatalf("extra display path = %q", docs[1].DisplayPath())
+	}
+}
+
+func TestDiscoverAllDuplicateIDAcrossRootsFatal(t *testing.T) {
+	store := t.TempDir()
+	primary := filepath.Join(store, ".vanguard", "docs")
+	extra := filepath.Join(store, "guides")
+	writeDoc(t, primary, "a.md", mdFront("same"))
+	writeDoc(t, extra, "b.md", mdFront("same"))
+	roots := []RootSpec{
+		{Dir: primary, Globs: []string{"**/*.md"}},
+		{Dir: extra, Globs: []string{"**/*.md"}, RepoRel: "guides"},
+	}
+	if _, _, err := DiscoverAll(roots, map[string]string{"md": "markdown"}); err == nil ||
+		!strings.Contains(err.Error(), "duplicate document id") {
+		t.Fatalf("cross-root duplicate id must be fatal, got %v", err)
+	}
+}
+
+func TestDiscoverAllWarningsCarryRootPrefix(t *testing.T) {
+	store := t.TempDir()
+	primary := filepath.Join(store, ".vanguard", "docs")
+	extra := filepath.Join(store, "guides")
+	writeDoc(t, primary, "keep.md", mdFront("keep"))
+	writeDoc(t, extra, "scratch.toml", "id: x\n")
+	roots := []RootSpec{
+		{Dir: primary, Globs: []string{"**/*"}},
+		{Dir: extra, Globs: []string{"**/*"}, RepoRel: "guides"},
+	}
+	_, warnings, err := DiscoverAll(roots, map[string]string{"md": "markdown"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 || warnings[0].File != "guides/scratch.toml" {
+		t.Fatalf("warnings = %+v, want the root-prefixed location", warnings)
+	}
+}

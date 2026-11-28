@@ -399,7 +399,7 @@ func (e *Engine) hashPathsAxis(prov provider.Provider, doc *docmodel.Doc, entry 
 func (e *Engine) checkDoc(sel Selection) (*Result, error) {
 	doc := docByID(e.Docs, sel.DocID)
 	if doc == nil {
-		return nil, usageError("no document with id %q — documents live under .vanguard/docs/", sel.DocID)
+		return nil, usageError("no document with id %q — documents live under .vanguard/docs/ and any declared doc_roots", sel.DocID)
 	}
 	res := &Result{}
 	env := &Envelope{Mode: ModeDoc, Schema: SchemaVersion, Documents: []Document{}}

@@ -66,6 +66,11 @@ type GitProvider struct {
 	root     string
 	storeDir string // level-1 store directory name, e.g. ".vanguard"
 	repo     *git.Repository
+	// exclusions holds discovered-document paths (repository-relative,
+	// slash-separated) that never enter a scope hash, a dirty set, or an
+	// attribution — a doc edit is never code churn (0.4.2). Empty for
+	// stores without doc_roots at additional roots.
+	exclusions map[string]bool
 
 	// Within-run memoization (canon: "Memoization within a run"): one
 	// snapshot per target per run. HEAD, the HEAD tree, the worktree
@@ -121,6 +126,39 @@ func OpenGit(root, storeDir string) (*GitProvider, error) {
 
 func (g *GitProvider) GitMode() bool { return true }
 
+// SetExclusions records discovered-document paths (repository-relative,
+// slash-separated) that must never enter a scope hash, a dirty set, or an
+// attribution — "staleness never propagates between documents" (0.4.2).
+func (g *GitProvider) SetExclusions(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	if g.exclusions == nil {
+		g.exclusions = make(map[string]bool, len(paths))
+	}
+	for _, p := range paths {
+		g.exclusions[p] = true
+	}
+}
+
+func (g *GitProvider) excluded(path string) bool { return g.exclusions[path] }
+
+// subtreeContainsDoc reports whether any excluded document path lies at or
+// under dir — the condition that forces the subtree strategy's
+// enumeration degradation.
+func (g *GitProvider) subtreeContainsDoc(dir string) bool {
+	if len(g.exclusions) == 0 {
+		return false
+	}
+	prefix := dir + "/"
+	for p := range g.exclusions {
+		if p == dir || strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *GitProvider) HEAD() (string, error) {
 	g.headOnce.Do(func() {
 		ref, err := g.repo.Reference(plumbing.HEAD, true)
@@ -162,36 +200,72 @@ func (g *GitProvider) ScopeHash(globs []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	pairs, err := g.scopeHashInto(tree, globs)
+	if err != nil {
+		return "", err
+	}
+	return combinePairs(pairs), nil
+}
+
+// scopeHashInto computes the per-glob pairs for one tree — shared by the
+// HEAD fast path and the recovery walk, so the two resolution paths can
+// never disagree. When document exclusions exist, the repository-wide
+// strategy degrades from the synthetic level-1 list to full enumeration
+// (a level-1 entry hash cannot exclude a file nested inside a top-level
+// directory), and a subtree strategy whose directory contains a document
+// degrades from its tree OID to enumeration — both with the store
+// directory and every discovered document path removed (0.4.2).
+func (g *GitProvider) scopeHashInto(t *object.Tree, globs []string) ([]scope.Pair, error) {
 	pairs := make([]scope.Pair, 0, len(globs))
 	for _, glob := range globs {
 		var hash string
 		switch pathmatch.Classify(glob) {
 		case pathmatch.RepositoryWide:
-			entries, err := treeEntries(tree, "")
+			if len(g.exclusions) > 0 {
+				entries, err := g.enumerateAll(t)
+				if err != nil {
+					return nil, err
+				}
+				hash = scope.HashEntries(entries)
+				break
+			}
+			entries, err := treeEntries(t, "")
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			hash = scope.HashRepositoryWide(entries, g.storeDir)
 		case pathmatch.Subtree:
 			dir := strings.TrimSuffix(glob, "/**")
-			oid, err := subtreeOID(tree, dir)
+			if g.subtreeContainsDoc(dir) {
+				entries, err := enumerateTree(t, glob, g.storeDir, g.exclusions)
+				if err != nil {
+					return nil, err
+				}
+				hash = scope.HashEntries(entries)
+				break
+			}
+			oid, err := subtreeOID(t, dir)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			hash = oid
 		default:
-			entries, err := enumerateTree(tree, glob, g.storeDir)
+			entries, err := enumerateTree(t, glob, g.storeDir, g.exclusions)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			hash = scope.HashEntries(entries)
 		}
 		pairs = append(pairs, scope.Pair{Glob: glob, Hash: hash})
 	}
+	return pairs, nil
+}
+
+func combinePairs(pairs []scope.Pair) string {
 	if len(pairs) == 0 {
-		return "", nil // no paths watch: nothing to hash
+		return "" // no paths watch: nothing to hash
 	}
-	return scope.Combine(pairs), nil
+	return scope.Combine(pairs)
 }
 
 // treeEntries lists one tree's entries (its direct children).
@@ -232,16 +306,17 @@ func subtreeOID(t *object.Tree, dir string) (string, error) {
 const emptyTreeSHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 // enumerateTree walks the tree recursively and collects entries matching the
-// glob, with the store prefix filtered before hashing.
-func enumerateTree(t *object.Tree, glob string, storeDir string) ([]scope.Entry, error) {
+// glob, with the store prefix filtered before hashing. Excluded document
+// paths never enter the list.
+func enumerateTree(t *object.Tree, glob, storeDir string, exclusions map[string]bool) ([]scope.Entry, error) {
 	var out []scope.Entry
-	if err := walkTreeInto(t, "", glob, storeDir, &out); err != nil {
+	if err := walkTreeInto(t, "", glob, storeDir, exclusions, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func walkTreeInto(t *object.Tree, prefix, glob, storeDir string, out *[]scope.Entry) error {
+func walkTreeInto(t *object.Tree, prefix, glob, storeDir string, exclusions map[string]bool, out *[]scope.Entry) error {
 	if storeDir != "" && (prefix == storeDir || strings.HasPrefix(prefix, storeDir+"/")) {
 		return nil
 	}
@@ -256,10 +331,13 @@ func walkTreeInto(t *object.Tree, prefix, glob, storeDir string, out *[]scope.En
 			if err != nil {
 				return err
 			}
-			if err := walkTreeInto(sub, path, glob, storeDir, out); err != nil {
+			if err := walkTreeInto(sub, path, glob, storeDir, exclusions, out); err != nil {
 				return err
 			}
 			continue
+		}
+		if exclusions[path] {
+			continue // a discovered document is never scope content
 		}
 		if pathmatch.Match(glob, path) {
 			*out = append(*out, scope.Entry{Path: path, Mode: fmt.Sprintf("%o", e.Mode), Hash: e.Hash.String()})
@@ -295,6 +373,9 @@ func (g *GitProvider) Dirty(globs []string) ([]string, []string, error) {
 		}
 		if g.storeDir != "" && (path == g.storeDir || strings.HasPrefix(path, g.storeDir+"/")) {
 			continue // vanguard's own bookkeeping is never churn
+		}
+		if g.excluded(path) {
+			continue // a discovered document is never churn (0.4.2)
 		}
 		claimed := false
 		for _, glob := range globs {
@@ -544,36 +625,11 @@ func (g *GitProvider) RecoveredAnchor(globs []string, want string, maxWalk int) 
 
 // ScopeHashAt computes the scope hash at an arbitrary tree (recovery walk).
 func (g *GitProvider) ScopeHashAt(tree *object.Tree, globs []string) (string, error) {
-	pairs := make([]scope.Pair, 0, len(globs))
-	for _, glob := range globs {
-		var hash string
-		switch pathmatch.Classify(glob) {
-		case pathmatch.RepositoryWide:
-			entries, err := treeEntries(tree, "")
-			if err != nil {
-				return "", err
-			}
-			hash = scope.HashRepositoryWide(entries, g.storeDir)
-		case pathmatch.Subtree:
-			dir := strings.TrimSuffix(glob, "/**")
-			oid, err := subtreeOID(tree, dir)
-			if err != nil {
-				return "", err
-			}
-			hash = oid
-		default:
-			entries, err := enumerateTree(tree, glob, g.storeDir)
-			if err != nil {
-				return "", err
-			}
-			hash = scope.HashEntries(entries)
-		}
-		pairs = append(pairs, scope.Pair{Glob: glob, Hash: hash})
+	pairs, err := g.scopeHashInto(tree, globs)
+	if err != nil {
+		return "", err
 	}
-	if len(pairs) == 0 {
-		return "", nil
-	}
-	return scope.Combine(pairs), nil
+	return combinePairs(pairs), nil
 }
 
 // Attribution walks from..to and collects changed paths and introducing
@@ -722,6 +778,9 @@ func (g *GitProvider) commitChange(h plumbing.Hash) (*commitChange, error) {
 		if g.storeDir != "" && (path == g.storeDir || strings.HasPrefix(path, g.storeDir+"/")) {
 			continue
 		}
+		if g.exclusions[path] {
+			continue // a discovered document is never churn (0.4.2)
+		}
 		entry.paths = append(entry.paths, path)
 	}
 	g.changes[h] = entry
@@ -764,6 +823,13 @@ func (g *GitProvider) ChangedPathsBetween(from, to string) ([]string, error) {
 	return paths, err
 }
 
+// enumerateAll lists every blob entry under the tree with store paths and
+// excluded document paths removed — the repository-wide strategy's degraded
+// computation when documents live outside the store directory (0.4.2).
+func (g *GitProvider) enumerateAll(t *object.Tree) ([]scope.Entry, error) {
+	return walkAll(t, "", g.storeDir, g.exclusions)
+}
+
 // Snapshot enumerates the HEAD tree files matching the globs, mapping each
 // path to its blob SHA — the git-mode content identity. Used for the scope
 // file count at observe time.
@@ -772,7 +838,7 @@ func (g *GitProvider) Snapshot(globs []string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := walkAll(tree, "", g.storeDir)
+	entries, err := walkAll(tree, "", g.storeDir, g.exclusions)
 	if err != nil {
 		return nil, err
 	}
@@ -788,8 +854,9 @@ func (g *GitProvider) Snapshot(globs []string) (map[string]string, error) {
 	return out, nil
 }
 
-// walkAll lists every blob entry under the tree, store paths filtered.
-func walkAll(t *object.Tree, prefix, storeDir string) ([]scope.Entry, error) {
+// walkAll lists every blob entry under the tree, store paths and excluded
+// document paths filtered.
+func walkAll(t *object.Tree, prefix, storeDir string, exclusions map[string]bool) ([]scope.Entry, error) {
 	if storeDir != "" && (prefix == storeDir || strings.HasPrefix(prefix, storeDir+"/")) {
 		return nil, nil
 	}
@@ -805,12 +872,15 @@ func walkAll(t *object.Tree, prefix, storeDir string) ([]scope.Entry, error) {
 			if err != nil {
 				return nil, err
 			}
-			rest, err := walkAll(sub, path, storeDir)
+			rest, err := walkAll(sub, path, storeDir, exclusions)
 			if err != nil {
 				return nil, err
 			}
 			out = append(out, rest...)
 			continue
+		}
+		if exclusions[path] {
+			continue // a discovered document is never scope content
 		}
 		out = append(out, scope.Entry{Path: path, Mode: fmt.Sprintf("%o", e.Mode), Hash: e.Hash.String()})
 	}
@@ -822,11 +892,28 @@ func walkAll(t *object.Tree, prefix, storeDir string) ([]scope.Entry, error) {
 type HashProvider struct {
 	root     string
 	storeDir string
+	// exclusions: discovered-document paths never enter a snapshot
+	// (0.4.2); see GitProvider.SetExclusions.
+	exclusions map[string]bool
 }
 
 // OpenHash builds a HashProvider over root.
 func OpenHash(root, storeDir string) *HashProvider {
 	return &HashProvider{root: root, storeDir: storeDir}
+}
+
+// SetExclusions records discovered-document paths (root-relative,
+// slash-separated) that must never enter a snapshot or scope hash.
+func (h *HashProvider) SetExclusions(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	if h.exclusions == nil {
+		h.exclusions = make(map[string]bool, len(paths))
+	}
+	for _, p := range paths {
+		h.exclusions[p] = true
+	}
 }
 
 func (h *HashProvider) GitMode() bool { return false }
@@ -849,6 +936,9 @@ func (h *HashProvider) Snapshot(globs []string) (map[string]string, error) {
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if h.exclusions[rel] {
+			return nil // a discovered document is never scope content
 		}
 		for _, glob := range globs {
 			if pathmatch.Match(glob, rel) {

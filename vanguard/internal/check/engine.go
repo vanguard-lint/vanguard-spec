@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/vanguard-lint/vanguard/internal/config"
@@ -88,7 +89,6 @@ func Load(storeDir string, opts Options) (*Engine, error) {
 	} else {
 		e.Prov = provider.OpenHash(e.TargetDir, storeName)
 	}
-
 	// Named targets (0.4.0): one provider per declared target. A declared
 	// target pointing at nothing is a config error — never a silent fall
 	// into hash mode over an empty root.
@@ -120,12 +120,33 @@ func Load(storeDir string, opts Options) (*Engine, error) {
 		e.StoreProv = sp
 	}
 
-	docs, warnings, err := docmodel.Discover(e.DocsRoot, cfg.Discovery, cfg.Formats)
+	// Discovery roots: the primary .vanguard/docs plus any declared
+	// doc_roots, validated fail-closed before discovery (0.4.2).
+	roots, err := e.resolveDocRoots(cfg, storeRoot)
+	if err != nil {
+		return nil, err
+	}
+	docs, warnings, err := docmodel.DiscoverAll(roots, cfg.Formats)
 	if err != nil {
 		return nil, err
 	}
 	e.Docs = docs
 	e.Warnings = warnings
+
+	// Document exclusion (0.4.2): every document discovered at an
+	// additional root is removed from every watch scope, scope hash, and
+	// attribution of providers rooted at the store's repository — a doc
+	// edit is never code churn. Providers rooted elsewhere (decoupled
+	// targets) never see these paths and stay untouched.
+	var excluded []string
+	for i := range e.Docs {
+		if e.Docs[i].RepoPath != "" {
+			excluded = append(excluded, e.Docs[i].RepoPath)
+		}
+	}
+	if len(excluded) > 0 {
+		e.applyExclusions(storeRoot, excluded)
+	}
 
 	// Target binding validation: a document naming an unknown target would
 	// attest against nothing — fatal at discovery, fail-closed.
@@ -152,7 +173,7 @@ func Load(storeDir string, opts Options) (*Engine, error) {
 	for i := range e.Docs {
 		d := &e.Docs[i]
 		if d.Schema == "" {
-			return nil, fmt.Errorf("document %q (%s) declares no schema — every store document must bind one; declare `schema: none` to opt out explicitly", d.ID, d.RelPath)
+			return nil, fmt.Errorf("document %q (%s) declares no schema — every store document must bind one; declare `schema: none` to opt out explicitly", d.ID, d.DisplayPath())
 		}
 		if d.Schema == "none" {
 			continue
@@ -165,7 +186,7 @@ func Load(storeDir string, opts Options) (*Engine, error) {
 			}
 			profiles[d.Schema] = prof
 		}
-		if v := structure.Validate(d.RelPath, d.Raw, prof, d.Format); len(v) > 0 {
+		if v := structure.Validate(d.DisplayPath(), d.Raw, prof, d.Format); len(v) > 0 {
 			structureViolations[d.ID] = v
 		}
 	}
@@ -206,6 +227,90 @@ func (e *Engine) ProvFor(target string) provider.Provider {
 		return e.Prov
 	}
 	return e.targetProviders[target]
+}
+
+// resolveDocRoots validates the declared doc_roots against the filesystem
+// and returns the discovery root list: the primary .vanguard/docs first,
+// additional roots in declared order (0.4.2). Validation is fatal,
+// fail-closed: a root pointing at nothing, a root overlapping the store,
+// nested roots, and doc_roots on a store outside any repository are all
+// config errors.
+func (e *Engine) resolveDocRoots(cfg *config.Config, storeRoot string) ([]docmodel.RootSpec, error) {
+	primary := docmodel.RootSpec{
+		Dir:   filepath.Join(e.StoreDir, "docs"),
+		Globs: cfg.Discovery,
+	}
+	if len(cfg.DocRoots) == 0 {
+		return []docmodel.RootSpec{primary}, nil
+	}
+	if e.StoreProv == nil {
+		return nil, fmt.Errorf("doc_roots requires the store to live inside a repository — this store sits outside any; watch the documents with wrapper documents and targets instead")
+	}
+	storeClean := filepath.Clean(e.StoreDir)
+	roots := []docmodel.RootSpec{primary}
+	abs := make([]string, 0, len(cfg.DocRoots))
+	for i, r := range cfg.DocRoots {
+		dir := filepath.Join(storeRoot, filepath.FromSlash(r.Path))
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("doc_roots[%d] (%s): does not exist or is not a directory — a declared doc root pointing at nothing is a config error", i, r.Path)
+		}
+		if insideDir(dir, storeClean) || insideDir(storeClean, dir) {
+			return nil, fmt.Errorf("doc_roots[%d] (%s): overlaps the store directory", i, r.Path)
+		}
+		for j, prev := range abs {
+			if insideDir(dir, prev) || insideDir(prev, dir) {
+				return nil, fmt.Errorf("doc_roots[%d] (%s) and doc_roots[%d]: nested document roots are ambiguous", i, r.Path, j)
+			}
+		}
+		abs = append(abs, dir)
+		globs := r.Discovery
+		if len(globs) == 0 {
+			globs = cfg.Discovery
+		}
+		roots = append(roots, docmodel.RootSpec{Dir: dir, Globs: globs, RepoRel: r.Path})
+	}
+	return roots, nil
+}
+
+// applyExclusions hands the discovered-document paths to every provider
+// rooted at the store's repository — the primary target when in-repo, and
+// any named target pointing at the same repository. os.SameFile decides
+// "same root", so path-spelling differences cannot silently miss. The
+// store provider is deliberately left untouched: it must see the documents
+// for the committed-document precondition.
+func (e *Engine) applyExclusions(storeRoot string, paths []string) {
+	sameRoot := func(dir string) bool {
+		a, errA := os.Stat(storeRoot)
+		b, errB := os.Stat(dir)
+		if errA != nil || errB != nil {
+			return false
+		}
+		return os.SameFile(a, b)
+	}
+	if sameRoot(e.TargetDir) {
+		setExclusions(e.Prov, paths)
+	}
+	for name, dir := range e.targetDirs {
+		if sameRoot(dir) {
+			setExclusions(e.targetProviders[name], paths)
+		}
+	}
+}
+
+func setExclusions(p provider.Provider, paths []string) {
+	if s, ok := p.(interface{ SetExclusions([]string) }); ok {
+		s.SetExclusions(paths)
+	}
+}
+
+// insideDir reports whether path a lies at or strictly inside directory b.
+func insideDir(a, b string) bool {
+	rel, err := filepath.Rel(b, a)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // TargetDirFor returns the filesystem root of one target by name.
