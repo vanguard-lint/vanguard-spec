@@ -57,6 +57,10 @@ HEAD blob — the git CLI is never consulted.
   pair, so it is diffed at most once per commit per run and every
   document's globs filter the cached set
   [provider.go:GitProvider.Attribution].
+- `SetExclusions(paths)` — records discovered-document paths
+  (repository-relative) that never enter a scope hash, a dirty set, or an
+  attribution; a doc edit is never code churn (0.4.2)
+  [provider.go:GitProvider.SetExclusions].
 - `OpenHash(root, storeDir)` — hash-mode provider; `Dirty` is always empty,
   `Attribution` is an explicit error [provider.go:OpenHash].
 - `GitProvider` / `HashProvider` — the two `Provider` implementations over a
@@ -75,10 +79,15 @@ HEAD blob — the git CLI is never consulted.
   warning carries the hint, never silence
   [provider.go:worktreeMatchesHead].
 - The store directory is filtered out of the enumerated and repository-wide
-  hash strategies, the walk, dirty detection, and attribution
-  [provider.go:walkTreeInto]; the Subtree strategy is the exception — it
-  hashes the target directory's own tree OID with no store exclusion
-  [provider.go:subtreeOID].
+  hash strategies, the walk, dirty detection, and attribution; with
+  `doc_roots` (0.4.2) every discovered document path is filtered the same
+  way, and the two strategies that cannot filter by path degrade:
+  repository-wide computes by full enumeration instead of the level-1
+  list, and a subtree whose directory contains a document computes by
+  enumeration instead of its tree OID [provider.go:scopeHashInto]; stores
+  without additional-root documents keep the 0.4.1 computations — the
+  exclusion set is empty and the level-1 and tree-OID paths are untouched
+  [provider.go:GitProvider.ScopeHash].
 - Unborn repositories report HEAD as `""`, not an error [provider.go:HEAD].
 - A missing subtree falls back to the deterministic empty-tree OID
   [provider.go:subtreeOID].
