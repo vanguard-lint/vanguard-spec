@@ -10,11 +10,12 @@ watches:
 # docmodel — Discovery and the Engine Document Model
 
 Extracts the engine-owned fields (id, schema, target, watches.paths,
-watches.review_after, bindings) from discovered files under the docs root —
-markdown frontmatter, top-level JSON/YAML, and DSL leading-comment blocks —
-walking the docs root in fixed lexicographic path order. Parsing is
+watches.review_after, bindings) from discovered files under the discovery
+roots — markdown frontmatter, top-level JSON/YAML, and DSL leading-comment
+blocks — walking each root in fixed lexicographic path order (primary
+`.vanguard/docs` first, then declared `doc_roots` in order). Parsing is
 fail-closed; unknown-format files and symlinks are skipped with advisory
-warnings.
+warnings (additional-root warnings carry the root-prefixed path).
 
 ## Interface
 
@@ -24,9 +25,20 @@ warnings.
   RelPath; a missing or non-directory docs root is a fatal that names the
   path and the recovery (restore the store documents or `vanguard init`),
   never a raw lstat error [docmodel.go:Discover].
-- `Doc{ID, Schema, Target, Watches, Bindings, RelPath, Format, Raw,
-  PathGlobs, ReviewAfterSeconds}` — engine fields only; everything else in a
-  document is user-defined and opaque [docmodel.go:Doc].
+- `DiscoverAll(roots []RootSpec, formats)` — multi-root discovery (0.4.2):
+  the primary root first, additional roots in declared order, id uniqueness
+  enforced across all roots combined (a cross-root duplicate id is fatal
+  naming both repository-relative paths) [docmodel.go:DiscoverAll].
+- `RootSpec{Dir, Globs, RepoRel}` — one discovery root; `RepoRel` is the
+  root's repository-relative path, empty for the primary root
+  [docmodel.go:RootSpec].
+- `Doc{ID, Schema, Target, Watches, Bindings, RelPath, RepoPath, Format,
+  Raw, PathGlobs, ReviewAfterSeconds}` — engine fields only; everything
+  else in a document is user-defined and opaque [docmodel.go:Doc].
+  `RepoPath` (0.4.2) is the store-repository-relative path, set only for
+  additional-root documents; `DisplayPath()` returns it for them and
+  RelPath for primary-root documents (0.4.1 rendering unchanged)
+  [docmodel.go:DisplayPath].
 - `Target` — the optional engine-owned `target:` frontmatter key naming one
   configured target; empty means the primary target. The grammar is
   validated at discovery; whether the name is configured is enforced at
@@ -41,8 +53,10 @@ warnings.
 ## Invariants
 
 - `id` is required and must match `[a-z0-9][a-z0-9._-]*` (max 128, ASCII);
-  duplicate ids across files are fatal, recording both paths
-  [docmodel.go:parseDocument, docmodel.go:Discover].
+  duplicate ids across files are fatal, recording both paths; with multiple
+  roots (0.4.2) the uniqueness holds across all roots combined, recorded
+  with repository-relative paths
+  [docmodel.go:parseDocument, docmodel.go:DiscoverAll].
 - Watch globs canonicalize at discovery into `PathGlobs`; an unexpandable
   watch glob is fatal [docmodel.go:parseDocument].
 - `review_after` uses the day grammar (seconds rejected) into
