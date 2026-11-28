@@ -29,6 +29,13 @@ against its own target's provider [engine.go:Load, check.go:ProvFor].
   each; a declared target path that does not exist is a fatal at load, a
   frontmatter naming an unknown target is fatal at discovery, and a lock
   entry naming an unconfigured target is fatal at load [engine.go:Load].
+  Since 0.4.2 discovery spans the primary root plus declared `doc_roots`:
+  `resolveDocRoots` validates each additional root fail-closed (missing
+  directory, store overlap in either direction, nested roots, and
+  `doc_roots` on a store outside any repository are fatals), and every
+  document discovered at an additional root is excluded from every watch
+  scope, scope hash, dirty set, and attribution of providers rooted at the
+  store's repository [engine.go:resolveDocRoots, engine.go:applyExclusions].
   Load is also the structure gate: a document without `schema:` is fatal,
   `none` opts out explicitly, any other name must resolve to a schema file
   (missing, corrupt, or regex-invalid is fatal), a profile declaring
@@ -82,7 +89,9 @@ against its own target's provider [engine.go:Load, check.go:ProvFor].
 - Observe preconditions, split by provider role since 0.4.0: the store
   provider answers document committed and document clean (a decoupled store
   asks its own repository — the v1 engine asked the target and refused
-  forever); the document's target provider answers HEAD exists, no merge or
+  forever; since 0.4.2 an additional-root document is addressed at its
+  repository-relative path [observe.go:attest]); the document's target
+  provider answers HEAD exists, no merge or
   rebase in progress (a mid-merge target refuses the documents bound to it —
   attesting over an unstable worktree would launder it), watch scope
   dirty-free, non-empty scope — each refusal carries its reason and hint;
