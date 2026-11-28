@@ -10,10 +10,11 @@ watches:
 # config — Strict Store Configuration
 
 Loads and strictly validates `vanguard.yaml` — the user-owned configuration
-defining discovery globs, the target path, named targets, tunables,
-allowlisted bindings, and the extension-to-format map. Fail-closed entry
-point: anchors, aliases, merge keys, unknown keys, bad discovery globs, and
-bad binding shapes are all fatal; advisory warnings (missing version) ride
+defining discovery globs, additional document roots (`doc_roots`), the
+target path, named targets, tunables, allowlisted bindings, and the
+extension-to-format map. Fail-closed entry point: anchors, aliases, merge
+keys, unknown keys, bad discovery globs, bad doc-root paths, and bad
+binding shapes are all fatal; advisory warnings (missing version) ride
 along on the returned Config.
 
 ## Interface
@@ -24,8 +25,12 @@ along on the returned Config.
 - `Decode(data []byte) (*Config, error)` — two passes: a yaml.Node pass that
   rejects anchors/aliases/merge keys, then a `KnownFields(true)` strict pass,
   then defaults and validation [config.go:Decode].
-- `Config{Version, Discovery, TargetPath, Targets, ClockSkewTolerance,
-  Bindings, Formats, Warnings}` — fully defaulted [config.go:Config].
+- `Config{Version, Discovery, DocRoots, TargetPath, Targets,
+  ClockSkewTolerance, Bindings, Formats, Warnings}` — fully defaulted
+  [config.go:Config].
+- `DocRoot{Path, Discovery}` — one additional discovery root declared under
+  `doc_roots` beside `.vanguard/docs` (0.4.2); `Discovery` is nil when the
+  entry inherits the global globs [config.go:DocRoot].
 - `Targets` — the optional `targets:` map (name → local path) declaring
   named targets beside the legacy singular `target:`; 0.4.0 decoupled stores
   [config.go:Targets].
@@ -53,6 +58,13 @@ along on the returned Config.
   [config.go:Decode]; whether a declared target path exists is enforced at
   engine load (a declared target pointing at nothing is a config error, never
   a silent fall into hash mode) [check/engine.go:Load].
+- `doc_roots` paths are grammar-checked at the config layer (0.4.2): empty,
+  absolute (including a Windows drive and a leading `/`), and `..`-escaping
+  paths are rejected, a path after normalization colliding with an earlier
+  entry is a duplicate config error, and per-root discovery globs pass the
+  same validation as the global ones [config.go:validateDocRootPath]. The
+  filesystem side — existence, store overlap, nesting, store-inside-a-
+  repository — is enforced at engine load [check/engine.go:resolveDocRoots].
 
 ## Side effects
 
