@@ -53,11 +53,13 @@ the design canon stays authoritative.
 - `internal/config` — strict vanguard.yaml loading: unknown keys, anchors,
   aliases, and merge keys are fatal; discovery globs cannot escape docs;
   named targets (`targets:` map) declare additional watch roots with the
-  shared id grammar.
+  shared id grammar; `doc_roots` (0.4.2) declares additional document
+  discovery roots with grammar-level path validation.
 - `internal/docmodel` — engine-field extraction for markdown, json, yaml, and
-  the dsl leading comment block; lexicographic discovery with fail-closed
-  parse and id rules; the optional `target:` key binds a document to one
-  named target.
+  the dsl leading comment block; lexicographic discovery per root with
+  fail-closed parse and id rules, `DiscoverAll` (0.4.2) spanning the
+  primary root plus declared `doc_roots` under one id namespace; the
+  optional `target:` key binds a document to one named target.
 - `internal/lockfile` — canonical lockfile serialization (sorted ids, fixed
   field order), forward-compatible unknown fields, compare-and-swap writes;
   entries carry an optional `target` field (omitted = primary, zero-migration
@@ -72,14 +74,17 @@ the design canon stays authoritative.
   status scan, the attribution baselines, anchor-reachability answers, and
   per-commit changed-path sets are captured once per target and shared by
   every document (canon: "Memoization within a run", extended by the
-  per-answer history caches).
+  per-answer history caches); since 0.4.2 discovered-document paths are
+  excluded from every scope hash, dirty set, and attribution.
 - `internal/check` — the two-phase check engine, the observe attestation
   engine, bindings, the text and pretty renderers, and the output contract.
   Since 0.4.0 the engine splits providers by role: a store provider (the
   repository containing `.vanguard`) answers the document-side observe
   preconditions, and one target provider per named target answers every
   staleness question — a store may live outside the repositories it watches
-  and attest N targets, each with or without git.
+  and attest N targets, each with or without git. Since 0.4.2 discovery
+  spans additional `doc_roots` roots, validated fail-closed at load, with
+  every additional-root document excluded from every watch scope.
 
 ## Guarantees already guarded by tests
 
