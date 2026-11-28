@@ -122,6 +122,22 @@ same store: 589.8s → 21.1s (~28x) with byte-identical staleness answers
 code; `TestHistoryCachesReturnIdenticalAnswers` guards repeat-ask
 identicality, pre-glob isolation, and suffix walks.
 
+### W8 — Additional document roots (0.4.2, new)
+
+The canon section "Additional document roots (0.4.2)" is ratified; stores
+inside a repository may declare `doc_roots` — discovery roots outside
+`.vanguard/` whose documents are full documents (same frontmatter, same
+id uniqueness across all roots, same observe preconditions at their
+repository-relative path). The staleness guarantee generalizes with it:
+every discovered document is excluded from every watch scope, scope hash,
+dirty set, and attribution; the two hash strategies that cannot filter by
+path degrade to enumeration (repository-wide from the level-1 list,
+subtree from its tree OID), and stores without `doc_roots` compute every
+hash exactly as 0.4.1 — byte-identical, zero migration. Canon first, then
+the code: config grammar, `docmodel.DiscoverAll`, engine root validation
+and exclusion wiring, provider degradations, and the multi-root test
+suite (`doc_roots_test.go`).
+
 ## Order
 
 W1 ratification and W2's criteria tree can start immediately and gate
