@@ -1,7 +1,6 @@
-You are the JUDGE. Two or more review seats disagree about a claim against
-an artifact. You receive the artifact excerpt and the merged claim. Seat
-names are withheld. Decide whether the claim is supported by the artifact
-text itself.
+You are the JUDGE. A review claim has been raised against an artifact. You
+receive the artifact excerpt and the merged claim. Seat names are withheld.
+Decide whether the claim is supported by the artifact text itself.
 
 Decision rules:
 
