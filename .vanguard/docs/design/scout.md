@@ -101,8 +101,8 @@ never leak through a commit.
 ### CUJ 1: An author evaluates a draft before putting it into service
 
 An author runs `vanguard scout draft.md`. Seven seats read the file in
-parallel with their checklists, the chairman clusters their findings, split
-MAJOR clusters go to an anonymous judge, and the author gets an exit code
+parallel with their checklists, the chairman clusters their findings, MAJOR
+clusters go to an anonymous judge, and the author gets an exit code
 plus a report listing confirmed traps with quotes and failure scenarios.
 
 ### CUJ 2: A file carrying a secret is still reviewable
@@ -150,9 +150,10 @@ is spent:
    consistency, completeness, loophole, economy), each with its lens plus
    the shared output contract and the mechanical context above.
 7. **Chairman** — cluster same-kind overlapping findings, then verdicts:
-   mechanical evidence confirms, 2+ seats agreeing on a MAJOR go to the
-   judge, everything else stays UNVERIFIED_SUSPICION.
-8. **Judge** — anonymous split resolution for the targeted clusters.
+   mechanical evidence confirms, every MAJOR cluster goes to the judge
+   (a lone seat included — the loophole seat is alone by rule), everything
+   non-MAJOR stays UNVERIFIED_SUSPICION.
+8. **Judge** — anonymous verification for the targeted clusters.
 9. **Report** — text to stdout or JSON via `-o`; exit 0 clean, 3 when open
    MAJOR clusters remain, 4 on execution failure (no seat responded).
 
@@ -237,11 +238,14 @@ Evidence discipline is enforced in code, not only in prompts:
 **Chairman (code, not a model):** clusters findings by error kind + overlapping
 span (severity escalates to the strongest member rank; the cluster quote and
 rationale come from its strongest-evidenced member), then applies the verdict
-table: mechanical evidence (mechanical checks only) → `CONFIRMED`; two or
-more seats agreeing on a MAJOR cluster → parallel anonymous judge calls
-(never a same-family model as either side) → `CONFIRMED` or `REJECTED`;
-non-MAJOR agreements and single soft seats → `UNVERIFIED_SUSPICION` (no
-judge spend on severities that cannot drive the exit code). Every cluster
+table: mechanical evidence (mechanical checks only) → `CONFIRMED`; every
+MAJOR cluster → parallel anonymous judge calls (never a same-family model as
+either side) → `CONFIRMED` or `REJECTED`; non-MAJOR clusters →
+`UNVERIFIED_SUSPICION` (no judge spend on severities that cannot drive the
+exit code). Seat count does not gate the judge: a lone-seat MAJOR cluster
+goes to the judge too, because some seats are alone by rule (clarity
+withdraws from loophole clusters, so a pure LOOPHOLE finding has one vote)
+and a MAJOR claim must not die unverified for lack of company. Every cluster
 records who found it, the evidence, and the closing rule — traceable end to
 end.
 
@@ -327,7 +331,7 @@ traced.
 2. **Fail-closed everywhere**: config errors abort before any model call; an
    unrunnable council is exit 4, never clean.
 3. **Cost ceilings by construction**: seven seat calls per run; judge calls
-   only run on split MAJOR clusters; every call is accounted per seat in the
+   only run on MAJOR clusters; every call is accounted per seat in the
    report.
 4. **No writes**: no tool writes to disk; the only file scout writes is the
    report path given via `-o`.
@@ -353,7 +357,8 @@ Implemented in `vanguard/internal/scout` and `vanguard/cmd/vanguard/scout.go`:
 2. A clean artifact exits 0; open CONFIRMED MAJOR clusters exit 3; a run
    where no seat responds exits 4.
 3. A CONFIRMED MAJOR cluster requires mechanical evidence from a code check,
-   or at least two seats plus a judge verdict.
+   or a judge verdict over the MAJOR cluster (any seat count), with every
+   evidence quote matching the artifact exactly.
 4. Seats cannot claim mechanical or reproduced evidence; code caps them at
    quoted.
 5. An opinion-only finding is always UNVERIFIED_SUSPICION or REJECTED.
@@ -393,8 +398,8 @@ Implemented in `vanguard/internal/scout` and `vanguard/cmd/vanguard/scout.go`:
   seat.
 - **Chairman**: the code-only component that clusters findings and closes
   verdicts; it never calls a model to decide by itself.
-- **Judge**: an anonymous model call used only when seats split on a
-  cluster.
+- **Judge**: an anonymous model call that verifies MAJOR clusters;
+  independent of how many seats reported the cluster.
 - **Evidence ladder**: reproduced > mechanical > source > quoted > opinion.
 - **Cluster**: findings of the same error kind with overlapping spans.
 - **Redaction**: masking secret-shaped text before it leaves the machine;
