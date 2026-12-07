@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -24,28 +26,43 @@ func scoutCmd() *cobra.Command {
 		Short: "council review for a markdown file (never edits artifacts)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, err := findStore()
-			if err != nil {
-				return err
+			if err := runScoutReview(format, output, args[0]); err != nil {
+				// The design contract: a council that could not run — config
+				// incomplete, artifact unreadable, engine failure — is never
+				// a generic cobra error (exit 1). It fails closed with the
+				// documented execution-or-configuration exit code 4.
+				fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
+				os.Exit(4)
 			}
-			cfg, err := scout.LoadConfig(store)
-			if err != nil {
-				return err
-			}
-			rep, proposals, err := scout.Review(context.Background(), cfg, scout.ReviewOptions{
-				ArtifactPath: args[0],
-				StoreDir:     store,
-			})
-			if err != nil {
-				return err
-			}
-			return emitScout(rep, proposals.List(), format, output)
+			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&format, "format", "f", "text", "output format: text|json")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write the JSON report to a file")
 	cmd.AddCommand(scoutConfigCmd())
 	return cmd
+}
+
+// runScoutReview is the scout review pipeline: resolve the store, load the
+// wiring, run the council, emit the report. Every error returned from here
+// maps to the execution-or-configuration exit code 4.
+func runScoutReview(format, output, artifact string) error {
+	store, err := findStore()
+	if err != nil {
+		return err
+	}
+	cfg, err := scout.LoadConfig(store)
+	if err != nil {
+		return err
+	}
+	rep, proposals, err := scout.Review(context.Background(), cfg, scout.ReviewOptions{
+		ArtifactPath: artifact,
+		StoreDir:     store,
+	})
+	if err != nil {
+		return err
+	}
+	return emitScout(rep, proposals.List(), format, output)
 }
 
 func scoutConfigCmd() *cobra.Command {
@@ -197,11 +214,6 @@ func scoutModelCmd() *cobra.Command {
 			Args:  cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				target, refStr := args[0], args[1]
-				parts := strings.SplitN(refStr, "/", 2)
-				if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-					return fmt.Errorf("model ref must be provider/model, got %q", refStr)
-				}
-				ref := scout.ModelRef{Provider: parts[0], Model: parts[1]}
 				store, err := findStore()
 				if err != nil {
 					return err
@@ -210,10 +222,26 @@ func scoutModelCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if _, err := cfg.Provider(ref.Provider); err != nil {
+				ref, err := parseModelRef(cfg, refStr)
+				if err != nil {
+					return err
+				}
+				prov, err := cfg.Provider(ref.Provider)
+				if err != nil {
 					return fmt.Errorf("%w (add it first with: vanguard scout config provider add)", err)
 				}
-				if err := cfg.SetSeatModel(target, ref); err != nil {
+				if len(prov.Models) != 0 && !slices.Contains(prov.Models, ref.Model) {
+					return fmt.Errorf("model %q is not listed on provider %q (configured: %s)",
+						ref.Model, ref.Provider, strings.Join(prov.Models, ", "))
+				}
+				if target == string(scout.SeatJudge) {
+					// judge_model wins in JudgeRef(), so assigning the judge
+					// through the CLI must update it, not only the fallback.
+					cfg.JudgeModel = ref
+					if cfg.SeatModels != nil {
+						delete(cfg.SeatModels, string(scout.SeatJudge))
+					}
+				} else if err := cfg.SetSeatModel(target, ref); err != nil {
 					return err
 				}
 				fmt.Printf("seat %s: %s\n", target, ref.String())
@@ -233,6 +261,9 @@ func scoutModelCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if args[0] == string(scout.SeatJudge) {
+					cfg.JudgeModel = scout.ModelRef{}
+				}
 				if cfg.SeatModels != nil {
 					delete(cfg.SeatModels, args[0])
 				}
@@ -241,6 +272,31 @@ func scoutModelCmd() *cobra.Command {
 		},
 	)
 	return cmd
+}
+
+// parseModelRef splits "<provider>/<model>" at the slash separating a
+// configured provider name from the model id. Model ids may themselves
+// contain slashes (e.g. "netmind/MiniMax/MiniMax-M3"), so the provider name
+// is matched against the configured providers first, longest name first;
+// the plain first-slash split stays as the fallback for providers that are
+// not configured yet (the caller then reports the unknown provider).
+func parseModelRef(cfg *scout.Config, refStr string) (scout.ModelRef, error) {
+	names := make([]string, 0, len(cfg.Providers))
+	for _, p := range cfg.Providers {
+		names = append(names, p.Name)
+	}
+	sort.Slice(names, func(i, j int) bool { return len(names[j]) < len(names[i]) })
+	for _, name := range names {
+		prefix := name + "/"
+		if strings.HasPrefix(refStr, prefix) && len(prefix) < len(refStr) {
+			return scout.ModelRef{Provider: name, Model: refStr[len(prefix):]}, nil
+		}
+	}
+	parts := strings.SplitN(refStr, "/", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return scout.ModelRef{}, fmt.Errorf("model ref must be provider/model, got %q", refStr)
+	}
+	return scout.ModelRef{Provider: parts[0], Model: parts[1]}, nil
 }
 
 // repoRootOf returns the parent of the .vanguard directory.

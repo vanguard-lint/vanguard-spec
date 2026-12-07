@@ -3,6 +3,7 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,12 @@ import (
 // -ldflags "-X main.version=X.Y.Z" from the git tag — the single source of
 // truth per .vanguard/rules/versioning.md. Untagged builds report "dev".
 var version = "dev"
+
+// documentSchemaJSON is the reference schema scaffolded by `vanguard init`.
+// The engine never reads it at check time; store cards bind to it by name.
+//
+//go:embed schemas/document.schema.json
+var documentSchemaJSON string
 
 func main() {
 	root := &cobra.Command{
@@ -74,7 +81,14 @@ func initCmd() *cobra.Command {
 				[]byte("{\n  \"version\": 1,\n  \"docs\": {}\n}\n"), 0o644); err != nil {
 				return err
 			}
-			fmt.Println("vanguard store scaffolded at .vanguard/")
+			// Scaffold the reference document schema: the README quickstart
+			// and the default discovery rules declare `schema: document`, and
+			// an empty schemas/ directory would make every card fail load.
+			if err := os.WriteFile(filepath.Join(store, "schemas", "document.schema.json"),
+				[]byte(documentSchemaJSON), 0o644); err != nil {
+				return err
+			}
+			fmt.Println("vanguard store scaffolded at .vanguard/ (schemas/document.schema.json included)")
 			fmt.Println("— commit .vanguard/ immediately — the lock is the shared attestation record; un-committed, a fresh clone reports lock-lost")
 			return nil
 		},

@@ -169,24 +169,58 @@ func (c *modelCaller) judgeCluster(ctx context.Context, artifact string, cl Clus
 	}
 }
 
-// buildClaim renders the anonymous judge input: artifact excerpt around the
-// cluster span plus the full member claims (quotes, rationales, failure
-// scenarios) so the judge can check every quote against the excerpt. Seat
+// wholeArtifactMaxLines is the artifact length under which the judge
+// receives the whole artifact instead of a span window. Small specs gain
+// nothing from clipping, and a seat-reported span that misses its own quote
+// must not hide quoted text from the judge.
+const wholeArtifactMaxLines = 200
+
+// buildClaim renders the anonymous judge input: the artifact excerpt around
+// the cluster span plus the full member claims (quotes, rationales, failure
+// scenarios) so the judge can check every quote against the excerpt. Seats
+// self-report spans, and a span that misses its own quote would otherwise
+// blind the judge — the quote would fall outside the excerpt and read as
+// fabricated. The excerpt therefore always joins the neighborhoods of every
+// member quote the chairman could place in the artifact (same normalization
+// as verifyQuotes); for small artifacts the whole artifact ships. Seat
 // names are withheld.
 func buildClaim(artifact string, cl Cluster, byID map[string]Finding) string {
 	lines := strings.Split(artifact, "\n")
-	from := cl.Span.FromLine - 3
-	if from < 1 {
-		from = 1
+	include := make([]bool, len(lines)+1)
+	mark := func(from, to int) {
+		for i := from - 3; i <= to+3; i++ {
+			if i < 1 || len(lines) < i {
+				continue
+			}
+			include[i] = true
+		}
 	}
-	to := cl.Span.ToLine + 3
-	if to > len(lines) {
-		to = len(lines)
+	if len(lines) <= wholeArtifactMaxLines {
+		mark(1, len(lines))
+	} else {
+		mark(cl.Span.FromLine, cl.Span.ToLine)
+		for _, id := range cl.Members {
+			f, ok := byID[id]
+			if !ok {
+				continue
+			}
+			if from, to, ok := quoteSpan(artifact, f.Quote); ok {
+				mark(from, to)
+			}
+		}
 	}
 	var b strings.Builder
 	b.WriteString("ARTIFACT EXCERPT:\n")
-	for i := from; i <= to; i++ {
+	prev := false
+	for i := 1; i <= len(lines); i++ {
+		if !include[i] {
+			continue
+		}
+		if prev && !include[i-1] {
+			b.WriteString("  ...\n")
+		}
 		fmt.Fprintf(&b, "%4d | %s\n", i, lines[i-1])
+		prev = true
 	}
 	b.WriteString("\nCLAIM (merged, anonymous):\n")
 	fmt.Fprintf(&b, "kind=%s severity=%s evidence=%s lines=%d-%d\n", cl.Kind, cl.Severity, cl.Evidence, cl.Span.FromLine, cl.Span.ToLine)
