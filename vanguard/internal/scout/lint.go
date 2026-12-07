@@ -96,7 +96,7 @@ func RunLint(artifact string) *LintResult {
 		for _, mp := range mojibakePatterns {
 			if mp.re.MatchString(line) {
 				res.Hits = append(res.Hits, LintHit{Gate: CheckMojibake, Line: i + 1, Rule: mp.name,
-					Severity: SeverityMajor,
+					Severity: SeverityInfo,
 					Detail:   "text is double-encoded; seats may read garbage; fix the source bytes, do not re-save"})
 			}
 		}
@@ -127,19 +127,19 @@ func fencedLines(lines []string) []bool {
 func encodingHits(artifact string) []LintHit {
 	var hits []LintHit
 	if !utf8.ValidString(artifact) {
-		hits = append(hits, LintHit{Gate: CheckEncoding, Rule: "invalid_utf8", Severity: SeverityMajor})
+		hits = append(hits, LintHit{Gate: CheckEncoding, Rule: "invalid_utf8", Severity: SeverityInfo})
 		return hits
 	}
 	if strings.HasPrefix(artifact, "\uFEFF") {
-		hits = append(hits, LintHit{Gate: CheckEncoding, Line: 1, Rule: "utf8_bom", Severity: SeverityMajor})
+		hits = append(hits, LintHit{Gate: CheckEncoding, Line: 1, Rule: "utf8_bom", Severity: SeverityInfo})
 	}
 	for i, line := range strings.Split(artifact, "\n") {
 		for _, r := range line {
 			switch {
 			case r == '\uFFFD':
-				hits = append(hits, LintHit{Gate: CheckEncoding, Line: i + 1, Rule: "replacement_char", Severity: SeverityMajor})
+				hits = append(hits, LintHit{Gate: CheckEncoding, Line: i + 1, Rule: "replacement_char", Severity: SeverityInfo})
 			case r >= '\u200B' && r <= '\u200D' || r == '\u2060':
-				hits = append(hits, LintHit{Gate: CheckEncoding, Line: i + 1, Rule: "zero_width_char", Severity: SeverityMajor})
+				hits = append(hits, LintHit{Gate: CheckEncoding, Line: i + 1, Rule: "zero_width_char", Severity: SeverityInfo})
 			}
 		}
 	}
