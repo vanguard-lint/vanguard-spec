@@ -115,7 +115,16 @@ def violations(sha: str, files_hint: int | None = None) -> list[str]:
 
 
 def commit_range(base: str, head: str) -> list[str]:
-    log = git("log", "--format=%H", f"{base}..{head}")
+    try:
+        log = git("log", "--format=%H", f"{base}..{head}")
+    except subprocess.CalledProcessError:
+        # A force push orphans the previous tip, so base..head no longer
+        # resolves. Degrade to validating the tip commit instead of crashing.
+        print(
+            f"commit-lint: base {base[:9]} not reachable (rewritten history); "
+            "falling back to the head commit only"
+        )
+        log = git("log", "--format=%H", "--max-count=1", head)
     return [sha for sha in log.splitlines() if sha.strip()]
 
 
