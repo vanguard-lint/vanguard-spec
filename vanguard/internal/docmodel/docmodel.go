@@ -358,6 +358,12 @@ func parseDSLBlock(raw []byte) (*frontmatter, []byte, error) {
 		}
 		key := strings.TrimSpace(k)
 		val := strings.TrimSpace(v)
+		if key == "watches" {
+			// The comment DSL has no watch grammar; swallowing the line would
+			// silently turn a watched document unwatched (check reads it as
+			// fresh forever). Fail loud instead.
+			return meta, raw, fmt.Errorf("watches: is only supported in YAML frontmatter, not the comment DSL")
+		}
 		if !isEngineKey(key) || !isSimpleValue(val) {
 			continue
 		}

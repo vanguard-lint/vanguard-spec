@@ -130,7 +130,10 @@ func (e *Engine) checkAll(sel Selection) (*Result, error) {
 			unobservedCount++
 			env.Unobserved = append(env.Unobserved, doc.ID)
 		}
-		if d.Status != "" {
+		// A document with structure violations must appear even without a
+		// status: dropping the entry would leave BitFatal set with zero
+		// evidence in the envelope.
+		if d.Status != "" || len(d.Violations) > 0 {
 			env.Documents = append(env.Documents, d)
 		}
 		bits |= staleBit(d)
@@ -292,7 +295,18 @@ func (e *Engine) evaluateObserved(doc *docmodel.Doc, entry lockfile.Entry, d *Do
 	// Dirty may only hold when staleness does not: uncommitted churn in the
 	// watch scope. Provider warnings (the blobless-clone loud case) ride
 	// along as hints — advisory, never a status.
-	if dirty, warnings, err := prov.Dirty(doc.PathGlobs); err == nil {
+	if dirty, warnings, err := prov.Dirty(doc.PathGlobs); err != nil {
+		// Fail-closed, like observe: an unreadable worktree is never
+		// "fresh". Report the query error on the document — a git failure
+		// must surface, not masquerade as a clean tree.
+		d.Status = StatusStale
+		d.Violations = append(d.Violations, Violation{
+			Rule: "dirty-query", File: doc.Target,
+			Message: fmtHint("the worktree state could not be read: %v", err),
+		})
+		d.Hints = append(d.Hints, "fix the repository state, then re-run check")
+		return *d
+	} else {
 		if len(warnings) > 0 {
 			d.Hints = append(d.Hints, warnings...)
 		}

@@ -66,11 +66,15 @@ func (e *Engine) RunBindings(docID, target string, names []string) ([]Binding, b
 			anyFailed = true
 			result.Status = "failed"
 			result.Stderr = string(output)
-			if exitErr, ok := err.(*exec.ExitError); ok {
-				result.ExitCode = exitErr.ExitCode()
-			} else if ctx.Err() == context.DeadlineExceeded {
+			if ctx.Err() == context.DeadlineExceeded {
+				// CommandContext kills the process on deadline, which the
+				// caller sees as an ExitError — so the timeout must be
+				// classified BEFORE the exit-code path, or every timeout
+				// reads as an ordinary failure.
 				result.ExitCode = -1
 				result.Stderr = "binding timed out"
+			} else if exitErr, ok := err.(*exec.ExitError); ok {
+				result.ExitCode = exitErr.ExitCode()
 			} else {
 				result.ExitCode = -1
 			}

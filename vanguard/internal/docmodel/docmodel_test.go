@@ -274,3 +274,12 @@ func TestDiscoverAllWarningsCarryRootPrefix(t *testing.T) {
 		t.Fatalf("warnings = %+v, want the root-prefixed location", warnings)
 	}
 }
+
+// watches: in the comment DSL must fail loud — silently dropping the line
+// would turn a watched document unwatched forever (check reads it as fresh).
+func TestCommentDSLWatchesFailsLoud(t *testing.T) {
+	src := "// id: x\n// schema: envelope-v1\n// target: .\n// watches: docs/**\n"
+	if _, _, err := parseDSLBlock([]byte(src)); err == nil {
+		t.Fatal("comment-DSL watches must fail loud, not be swallowed")
+	}
+}

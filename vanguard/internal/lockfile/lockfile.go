@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -29,15 +31,20 @@ const casWait = 2 * time.Second
 
 // acquireCAS serializes compare-and-swap writers on one lockfile. The
 // check-then-write window is only safe under mutual exclusion; the token
-// file provides it portably (O_EXCL create on every OS).
+// file provides it portably (O_EXCL create on every OS). The token carries
+// the owner id: release removes it only when it is still ours — a stolen
+// token (a slow writer past casStealAfter) belongs to another process, and
+// blind removal would let a third writer into the critical section.
 func acquireCAS(path string) (func(), error) {
 	token := path + ".cas"
+	owner := shortHash([]byte(fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())))
 	deadline := time.Now().Add(casWait)
 	for {
 		f, err := os.OpenFile(token, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
+			_, _ = f.WriteString(owner)
 			_ = f.Close()
-			return func() { _ = os.Remove(token) }, nil
+			return func() { releaseCAS(token, owner) }, nil
 		}
 		if !os.IsExist(err) {
 			return nil, fmt.Errorf("cas token %s: %w", token, err)
@@ -50,6 +57,14 @@ func acquireCAS(path string) (func(), error) {
 			return nil, fmt.Errorf("another vanguard process holds the CAS on %s — re-run", path)
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// releaseCAS removes the token only when its content still names this owner.
+func releaseCAS(token, owner string) {
+	data, err := os.ReadFile(token)
+	if err == nil && string(data) == owner {
+		_ = os.Remove(token)
 	}
 }
 
@@ -300,6 +315,7 @@ func writeJSONString(buf *bytes.Buffer, s string) {
 // otherwise the on-disk bytes must equal captured — the compare-and-swap
 // that keeps concurrent observes from trampling each other.
 func Save(path string, lock *Lock, captured []byte) error {
+	sweepStaleTmp(path)
 	release, err := acquireCAS(path)
 	if err != nil {
 		return err
@@ -319,11 +335,58 @@ func Save(path string, lock *Lock, captured []byte) error {
 }
 
 func atomicWrite(path string, data []byte) error {
-	tmp := path + ".tmp-" + shortHash(data)
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	// Unique temp name: two concurrent writers serializing the same content
+	// must never truncate each other's tmp file mid-write.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmp := f.Name()
+	defer func() {
+		_ = os.Remove(tmp) // no-op after a successful rename
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	// fsync before rename: a crash right after rename must never leave a
+	// lockfile whose bytes never reached the disk.
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	// Windows: the destination can be briefly held open (editor, antivirus).
+	// A sharing violation is transient — retry instead of failing the run.
+	var rerr error
+	for attempt := 0; attempt < 5; attempt++ {
+		if rerr = os.Rename(tmp, path); rerr == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond)
+	}
+	return rerr
+}
+
+// sweepStaleTmp removes orphaned temp files left by crashed writers (best
+// effort, aged well past the CAS steal window so live writers are safe).
+func sweepStaleTmp(path string) {
+	dir := filepath.Dir(path)
+	prefix := filepath.Base(path) + ".tmp-"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), prefix) {
+			continue
+		}
+		if info, ierr := e.Info(); ierr == nil && time.Since(info.ModTime()) > time.Hour {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 func shortHash(b []byte) string {

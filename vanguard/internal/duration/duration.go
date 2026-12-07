@@ -7,6 +7,7 @@ package duration
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,12 @@ func Parse(s string) (time.Duration, error) {
 	if err != nil || n < 0 {
 		return 0, fmt.Errorf("invalid duration %q: want an integer plus one unit (h, d, w, mo, y)", s)
 	}
+	// Overflow guard: time.Duration is nanoseconds in an int64 (~292 years).
+	// A larger declaration wraps negative, which downstream reads as "clock
+	// disabled" — fail loud instead.
+	if maxHours := int64(math.MaxInt64) / int64(time.Hour); int64(n)*unitHours(unit) > maxHours {
+		return 0, fmt.Errorf("duration %q overflows time.Duration (max ~292y) — cap the value", s)
+	}
 	switch unit {
 	case "h":
 		return time.Duration(n) * time.Hour, nil
@@ -52,4 +59,21 @@ func Parse(s string) (time.Duration, error) {
 	default:
 		return 0, fmt.Errorf("invalid duration %q", s)
 	}
+}
+
+// unitHours is the fixed-length conversion for one declared unit.
+func unitHours(unit string) int64 {
+	switch unit {
+	case "h":
+		return 1
+	case "d":
+		return 24
+	case "w":
+		return 7 * 24
+	case "mo":
+		return 30 * 24
+	case "y":
+		return 365 * 24
+	}
+	return 0
 }
