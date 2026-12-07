@@ -1,0 +1,403 @@
+---
+id: scout
+schema: design-canon
+watches:
+  paths:
+    - "vanguard/internal/scout/*.go"
+    - "vanguard/cmd/vanguard/scout.go"
+  review_after: 90d
+---
+
+# vanguard scout — council review for markdown artifacts
+
+This document is the normative design for the `vanguard scout` command. It is
+self-contained: everything an executor needs is in this repository.
+
+## Overview
+
+`vanguard scout <file.md>` evaluates one markdown file with a council of LLM
+seats and reports the traps an executor would hit: ambiguity, contradiction,
+missing constraints, bloat, loopholes. It answers one question per file, and
+it never gates: there are no required sections, no line budgets, no kind
+taxonomy, no blocking pre-checks. Mechanical detection (secrets, encoding,
+unresolved references) exists only to generate evidence findings and to
+redact secrets before content leaves the machine. Scout never edits the
+artifact; it reports findings and proposes minimal fixes with previews.
+
+## The Problem
+
+Instruction artifacts fail silently: an executor hits an ambiguity, a
+contradiction, or a missing constraint and improvises — or stops. Human
+review is slow, inconsistent, and skips the "literal-minded executor"
+perspective entirely, which is exactly the reader that matters. Existing
+linting covers prose style, not executability, and a single LLM prompt
+review produces unspecific commentary with no evidence discipline and no way
+to tell a real trap from a taste complaint.
+
+## Goals
+
+- One command, one job: evaluate any markdown file with the full council.
+- Evidence discipline in code, not in prompts: quotes verified inside claimed
+  spans, seats capped at `quoted` evidence, MAJOR downgraded without a
+  failure scenario.
+- Keep the deterministic part deterministic: mechanical findings, reference
+  checks, clustering, and verdict bookkeeping are code; models only judge
+  what needs judgment.
+- Fail closed: a council that could not run is never reported as clean, and
+  configuration errors abort before a token is spent.
+- Account for everything: per-seat call and token usage in every report.
+
+## Non-Goals
+
+- No gating: scout never refuses a file for structure, wording, length, or
+  content; it evaluates and reports.
+- No artifact editing, ever (proposals + previews only).
+- No kind taxonomy: a markdown file is a markdown file; every file gets the
+  full council.
+- No execution or probing of the artifact (the plan-only probe was removed;
+  see the ADR).
+- No chat/taste judgment; only executability of the artifact.
+- No runtime verification; correctness against the code base is
+  `vanguard check`'s job.
+
+## Open Questions (carried — none blocks M0)
+
+- A seeded-defect benchmark (recall/precision per seat) to tune the
+  checklists with measurements instead of intuition.
+- Model-based reference extraction (E3 leads) beyond the deterministic code
+  sweep.
+- Probe revival: only with a stub-tool sandbox (recorded fixtures). The
+  plan-only probe measured wording noise on free-form plans, not ambiguity
+  (see the ADR); it returns only when execution is real.
+
+## Resolved decisions (ADR summary)
+
+| Source design | scout | Why |
+|---|---|---|
+| Postgres state machine, long-lived DB | stateless runs + JSON report files | scout is a one-shot CLI; no server process |
+| Vietnamese field names (`kich_ban_hong`, ...) | English everywhere (`failure_scenario`, ...) | single normative vocabulary |
+| Interactive provider setup (TUI) | declarative config + `scout config` subcommands | fits vanguard's cobra surface |
+| HITL queue with `question_job` routing | open MAJOR clusters listed for the human in the report | no server to route through |
+| Tier-0 blocking gates (required sections, line budgets, self-containment, ambiguous words, emphasis) | removed; encoding and mojibake stay as mechanical findings, the secret scan becomes redaction | scout is a reviewer, not a gatekeeper; structure demands were policy disguised as hygiene |
+| prompt/skill/spec kind system with criticality tiers | removed; one full seven-seat council for every file | kind selected seat rosters and gates the author never asked for |
+| golden.json sidecar | removed | it fed the probe; the probe is gone |
+| plan-only probe with Jaccard divergence | removed | exact-match over free-form plans measures wording noise; the revival precondition is a stub-tool sandbox |
+| `scout review` and `scout lint` subcommands | one command: `vanguard scout <file>` | one job, one command |
+| Secret scan as a blocking gate | redact before send; note every redaction in the report | transport hygiene, not evaluation; a file carrying a secret must still be reviewable |
+| Structured debate round before the judge | deferred (single judge call) | latency and cost; the judge already sees full member claims |
+| Model-based reference extraction (E3 leads) | code sweep only (backticked paths + tools) | deterministic backstop first; model extraction is a future extension |
+| NFC normalization check | not checked (requires golang.org/x/text) | zero extra dependencies |
+
+The config follows a two-layer split (the OCR model): LLM **wiring** —
+providers, base URLs, key env names, model assignments — lives in the
+user file `~/.vanguard/scout.yaml` and is never committed;
+review **policy** — the report language — lives in the store's
+`.vanguard/scout.yaml` and may be committed. A store config carrying wiring
+fails loud with a `scout config migrate` hint, so internal endpoints can
+never leak through a commit.
+
+## Critical User Journeys (CUJs)
+
+### CUJ 1: An author evaluates a draft before putting it into service
+
+An author runs `vanguard scout draft.md`. Seven seats read the file in
+parallel with their checklists, the chairman clusters their findings, split
+MAJOR clusters go to an anonymous judge, and the author gets an exit code
+plus a report listing confirmed traps with quotes and failure scenarios.
+
+### CUJ 2: A file carrying a secret is still reviewable
+
+A draft contains an API key. Scout masks it before any content leaves the
+machine, the review continues, and the report notes the redaction — the run
+is never blocked by what the file contains.
+
+### CUJ 3: A maintainer tunes a seat checklist without touching code semantics
+
+A maintainer edits `vanguard/internal/scout/rules/clarity.md`, rebuilds, and
+the new checklist ships inside the binary. The invariant output contract
+(kinds, evidence ladder, JSON schema) stays code-owned, so a checklist edit
+cannot break parsing.
+
+## Technical Plan (Architecture)
+
+### One command
+
+`vanguard scout <file.md>` evaluates the file: text report to stdout,
+`-f json` for structured output, `-o <path>` to save the JSON report. The
+`scout config ...` subcommands manage wiring and policy unchanged. Exit
+codes: 0 clean, 3 open MAJOR clusters, 4 execution or configuration failure.
+
+### Run pipeline (end to end)
+
+One `vanguard scout <file>` runs this order; every step before the first
+model call is deterministic code, and a failure there aborts before a token
+is spent:
+
+1. **Config load** — LLM wiring from the user config, policy from the store
+   config; a store file carrying wiring fails loud (`scout config migrate`).
+   Missing provider or empty key env fails before any call.
+2. **Artifact read** — CRLF normalized once so line numbers and quotes agree
+   across every stage; an unreadable file is an execution error (exit 4).
+3. **Secret redaction** — a regex sweep masks known secret shapes in the
+   copy sent to providers; every redaction is noted in the report.
+4. **Mechanical findings** — encoding (invalid UTF-8, BOM, replacement
+   chars, zero-width characters) and mojibake become E3 findings attached to
+   the report; they never block.
+5. **Reference check** — a code sweep extracts backticked paths and tool
+   names and verifies them; unresolved paths become mechanical PHANTOM_REF
+   findings.
+6. **Seats run in parallel** — all seven (implementer, cutter, clarity,
+   consistency, completeness, loophole, economy), each with its lens plus
+   the shared output contract and the mechanical context above.
+7. **Chairman** — cluster same-kind overlapping findings, then verdicts:
+   mechanical evidence confirms, 2+ seats agreeing on a MAJOR go to the
+   judge, everything else stays UNVERIFIED_SUSPICION.
+8. **Judge** — anonymous split resolution for the targeted clusters.
+9. **Report** — text to stdout or JSON via `-o`; exit 0 clean, 3 when open
+   MAJOR clusters remain, 4 on execution failure (no seat responded).
+
+### Mechanical findings, not gates
+
+Mechanical checks are code-only (no model) and always run. Their hits are
+evidence level E3, listed under "Mechanical checks" in the report, and shown
+to seats as context — never as blocking failures:
+
+- **Encoding** — invalid UTF-8, a UTF-8 BOM, U+FFFD replacement characters,
+  and zero-width characters, each reported with its line.
+- **Mojibake** — valid UTF-8 whose content was corrupted by a double
+  encoding pass: an em dash re-read as a three-character run, accents
+  prefixed with a tilde-A, or a BOM surfacing as visible high-byte
+  characters. The fix belongs in the source bytes, not a re-save; rule names
+  are `utf8_double_encoded_*`. Lines inside code fences are quoted examples,
+  not the artifact's own voice, and are skipped.
+
+### Secret redaction (transport hygiene)
+
+The scan covers API keys (AWS, OpenAI-style, GitHub, Slack), private key
+blocks, generic passwords, bearer tokens, and database connection strings.
+Matches are replaced with `[REDACTED:<rule>]` before any provider sees the
+text — including workspace files seats read through tools. Each redaction is
+reported (line, rule). Nothing is blocked: redaction protects the transport,
+and the file keeps being reviewed. Provider API keys are read from
+environment variables at call time and are never stored or sent in prompts.
+
+### Reference check (E3)
+
+A regex sweep extracts references (`path`, `tool`) from backticked spans; a
+cheap model extraction pass is a future extension. Code verifies each
+against the workspace root (falling back to the artifact's own directory,
+since documents commonly reference siblings relatively) and the scout tool
+registry. Unresolved references become `PHANTOM_REF` findings (E3) without
+any seat vote.
+
+### Council — seats, evidence, chairman
+
+The council is always the full seven seats: implementer, cutter, clarity,
+consistency, completeness, loophole, economy. Prompts and all JSON field
+names are English; the prose language of rationales is configurable
+(`language` config key, default `en`).
+
+Seat and judge **lenses are markdown files in the scout source tree**
+(`internal/scout/rules/*.md`), embedded into the binary at build time — the
+checklists version with the source and ship inside the tool, not buried in
+Go string literals. Each lens is an itemized checklist with seat-prefixed
+IDs (`CLAR-01`, `IMPL-02`, ...), severities drawn from the output schema
+(`[MAJOR]`/`[MINOR]`), and the error kind the item maps to; seats cite the ID
+at the start of a rationale so findings trace back to the checklist line. A
+store may still override any lens with `scout/rules/<name>.md` (OCR model:
+tool ships defaults, repo overrides). The code alone owns the invariant output
+contract — error-kind taxonomy, evidence ladder, JSON schema, downgrade rules
+— because parsing, not the prompt, enforces it. An existing-but-empty override
+file fails loud; the report names which lenses came from store files
+(`rules` field).
+
+Error kinds (fixed taxonomy, English): `AMBIGUOUS`, `CONTRADICTION`,
+`MISSING_CONSTRAINT`, `BLOAT`, `PHANTOM_REF`, `UNTESTABLE`, `LOOPHOLE`,
+`UNASKED_GAP`.
+
+Evidence ladder: `reproduced` (R) > `mechanical` (E3) > `source` (E2) >
+`quoted` (E1) > `opinion`. A MAJOR verdict requires at least the minimum
+evidence for its kind (e.g. PHANTOM_REF: E3+; CONTRADICTION: two exact quotes
+plus the conflict situation). `opinion` alone can never confirm anything.
+
+Evidence discipline is enforced in code, not only in prompts:
+
+- Seats are capped at `quoted`: a seat claiming `mechanical` or `reproduced`
+  is downgraded before validation — those levels are reserved for mechanical
+  checks.
+- A MAJOR finding without both a quote and a failure_scenario is downgraded
+  to MINOR at parse time. Absence claims (missing constraints) quote the line
+  where the missing content belongs — that is the only valid quote for an
+  absence.
+- Quotes are verified against the artifact **inside the claimed span**;
+  "12 | " prompt-style line-number prefixes are stripped first. A quote that
+  exists elsewhere in the artifact is real text at the wrong location —
+  downgraded to `opinion`.
+
+**Chairman (code, not a model):** clusters findings by error kind + overlapping
+span (severity escalates to the strongest member rank; the cluster quote and
+rationale come from its strongest-evidenced member), then applies the verdict
+table: mechanical evidence (mechanical checks only) → `CONFIRMED`; two or
+more seats agreeing on a MAJOR cluster → parallel anonymous judge calls
+(never a same-family model as either side) → `CONFIRMED` or `REJECTED`;
+non-MAJOR agreements and single soft seats → `UNVERIFIED_SUSPICION` (no
+judge spend on severities that cannot drive the exit code). Every cluster
+records who found it, the evidence, and the closing rule — traceable end to
+end.
+
+**Seat participation is reported** (`seats responded: X/Y`). A council where
+no seat voted is an execution failure (exit 4), never a silent "clean".
+
+### Tools for seats (read-only)
+
+Seats get a closed registry; no tool writes:
+
+- `read_file(path, from_line, to_line)` — workspace-rooted, size-capped at a
+  rune boundary; credential material (env files, private keys, certificate
+  stores) is refused outright
+- `list_dir(path)`
+- `grep_repo(pattern, glob)` — line numbers only; matched content stays on
+  the machine; sensitive files skipped
+- `get_lint_report()`, `get_ref_report()`
+- `propose_fix(span, replacement, rationale)` — records a fix proposal
+  attributed to the proposing seat and returns a **unified diff preview**;
+  never applies anything. Proposals are only accepted for spans tied to a
+  CONFIRMED finding.
+
+Tool output passes through the same secret redaction before it leaves for a
+provider; traversal outside the workspace root is rejected; every call is
+traced.
+
+### Output and exit codes
+
+- `vanguard scout <file> -o result.json`: full structured report (mechanical
+  checks, refs, clusters with verdicts, fix previews, token/call accounting
+  per seat) written to the given path. Text report on stdout; report
+  language follows `language`. Nothing else is written, ever.
+- Exit 0 = no open MAJOR cluster; exit 3 = open MAJOR clusters exist; exit 4
+  = configuration or execution error — a council that could not run is never
+  reported as clean.
+
+### Error cases (failures of scout itself)
+
+1. Provider unreachable, rate-limited, or empty answer: the affected call is
+   retried once; a persistent failure discards that seat's vote, records a
+   warning, and the run continues with the remaining seats. If no seat at
+   all responds, the run is an execution failure (exit 4), never a silent
+   "clean".
+2. Seat answer is not valid JSON or violates the closed schema: the offending
+   findings are dropped with a warning; a fully unparseable answer discards
+   the seat's vote.
+3. Missing provider configuration or empty API key env: fail-closed config
+   error before any model call. A configured model reference pointing at an
+   unknown provider/model also fails at config time.
+4. Seat quotes text that is not in the artifact, or quotes real text at the
+   wrong span: evidence downgraded to `opinion` mechanically; opinion alone
+   can never confirm.
+5. Unreadable artifact: execution error (exit 4).
+
+## Alternatives Considered
+
+- **Long-lived review server with a Postgres state machine** (source design):
+  rejected — scout is a one-shot CLI; a server adds operations burden for
+  state that fits in report files.
+- **Keeping the kind/tier system**: rejected — kind and criticality existed
+  to select gate sets and seat rosters; with gates gone, every file simply
+  gets the full council, and the flags disappear.
+- **Keeping the probe behind a flag**: rejected — dormant machinery whose
+  sandbox precondition (stub tools with recorded fixtures) was never met;
+  plan-only divergence measured wording noise. Git history keeps the v1
+  implementation for a revival behind a real sandbox.
+- **Tier-0 gates as advisory findings instead of blocks**: rejected — the
+  required-section, ambiguous-word, and line-budget checks measure
+  conformance to a template, not executability; the council already judges
+  content. Encoding and mojibake survive because seats literally cannot read
+  corrupted text.
+- **Structured debate round before the judge**: deferred — the judge already
+  sees full member claims; the round doubles latency and cost for marginal
+  resolution gain.
+- **Checking everything with one big LLM prompt**: rejected — no evidence
+  discipline, no traceability; checklists with IDs plus a code chairman give
+  measurable, verifiable findings.
+
+## Non-Functional Requirements
+
+1. **Zero new dependencies** beyond `gopkg.in/yaml.v3`; the agent runtime
+   (`internal/agentloop`) is vendored in this repository, stdlib-only.
+2. **Fail-closed everywhere**: config errors abort before any model call; an
+   unrunnable council is exit 4, never clean.
+3. **Cost ceilings by construction**: seven seat calls per run; judge calls
+   only run on split MAJOR clusters; every call is accounted per seat in the
+   report.
+4. **No writes**: no tool writes to disk; the only file scout writes is the
+   report path given via `-o`.
+5. **Secret hygiene**: secret-shaped text is redacted before it leaves the
+   machine, API keys are read from environment variables at call time and
+   never stored, provider wiring never enters the committed store.
+
+## Detailed Implementation Plan
+
+Implemented in `vanguard/internal/scout` and `vanguard/cmd/vanguard/scout.go`:
+
+- Secret redaction, mechanical findings (encoding, mojibake), reference
+  check, seven-seat council with judge and code chairman, JSON/text reports
+  with exit codes 0/3/4.
+- Embedded rule checklists (internal/scout/rules) with store overrides.
+- Two-layer config: user wiring at the user home directory, store policy at
+  `.vanguard/scout.yaml`, `scout config migrate` for the one-time split.
+
+## Acceptance Criteria
+
+1. Any readable markdown file can be reviewed; no structural check ever
+   blocks or short-circuits a run.
+2. A clean artifact exits 0; open CONFIRMED MAJOR clusters exit 3; a run
+   where no seat responds exits 4.
+3. A CONFIRMED MAJOR cluster requires mechanical evidence from a code check,
+   or at least two seats plus a judge verdict.
+4. Seats cannot claim mechanical or reproduced evidence; code caps them at
+   quoted.
+5. An opinion-only finding is always UNVERIFIED_SUSPICION or REJECTED.
+6. No scout tool ever writes to the workspace; propose_fix returns a preview
+   diff only.
+7. Every tool path resolves inside the workspace root; traversal is
+   rejected; credential files are never read or sent to a provider.
+8. Secret-shaped text is masked before any provider call, including tool
+   output; each redaction is named in the report.
+9. Model call counts and token usage are reported per run and per seat.
+10. Every file gets the full seven-seat council; no kind, criticality, or
+    tier input exists anywhere in the CLI or config.
+
+## Dependencies
+
+- `internal/agentloop` (vendored in this repository) for all model calls.
+- `gopkg.in/yaml.v3` for configuration; no other new module dependencies.
+- Any OpenAI-compatible endpoint (9Router/NetMind in practice) for the
+  seats; different model families are a configuration matter, not a
+  wire-protocol one.
+
+## Implementation status (honest ledger)
+
+- v1 implemented and dogfooded: tier-0 gates, kind/tier system, reference
+  check, plan-only probe with golden sidecars, tiered councils.
+- v2 (this document) is implemented: gates, kind, criticality, golden
+  sidecars, and the probe are removed; `vanguard scout <file>` evaluates any
+  markdown file with the full council. The mechanical checks and the
+  redaction/refs/reference paths are covered by unit and mock-server tests;
+  a live council run against a real provider remains a manual step because
+  provider wiring never leaves the user's environment.
+
+## Glossary
+
+- **Artifact**: the markdown file under review.
+- **Seat**: one named reviewer role with a fixed lens; one model call per
+  seat.
+- **Chairman**: the code-only component that clusters findings and closes
+  verdicts; it never calls a model to decide by itself.
+- **Judge**: an anonymous model call used only when seats split on a
+  cluster.
+- **Evidence ladder**: reproduced > mechanical > source > quoted > opinion.
+- **Cluster**: findings of the same error kind with overlapping spans.
+- **Redaction**: masking secret-shaped text before it leaves the machine;
+  transport hygiene, not a verdict.
+- **Fix proposal**: a span replacement with a unified-diff preview; never
+  applied by scout.
