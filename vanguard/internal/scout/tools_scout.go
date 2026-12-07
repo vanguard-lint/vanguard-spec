@@ -15,15 +15,14 @@ import (
 	agentloop "github.com/vanguard-lint/vanguard/internal/agentloop"
 )
 
-// Tool names exposed to seats (design §7). No tool writes to disk, ever.
+// Tool names exposed to seats. No tool writes to disk, ever.
 const (
-	ToolReadFile       = "read_file"
-	ToolListDir        = "list_dir"
-	ToolGrepRepo       = "grep_repo"
-	ToolGetLintReport  = "get_lint_report"
-	ToolGetRefReport   = "get_ref_report"
-	ToolGetProbeReport = "get_probe_report"
-	ToolProposeFix     = "propose_fix"
+	ToolReadFile      = "read_file"
+	ToolListDir       = "list_dir"
+	ToolGrepRepo      = "grep_repo"
+	ToolGetLintReport = "get_lint_report"
+	ToolGetRefReport  = "get_ref_report"
+	ToolProposeFix    = "propose_fix"
 )
 
 // maxReadFileBytes caps one read_file call (seats do not need big files).
@@ -71,8 +70,8 @@ func isSensitivePath(rel string) bool {
 	return false
 }
 
-// redactSecrets masks anything the tier-0 secret rules would flag before
-// tool output leaves for a provider (the artifact is scanned at tier 0, but
+// redactSecrets masks anything the secret rules would flag before tool
+// output leaves for a provider (the artifact is redacted before review, but
 // workspace files the tools read are not).
 func redactSecrets(s string) string {
 	for _, sp := range secretPatterns {
@@ -110,7 +109,6 @@ type workspaceTools struct {
 	root      string
 	lint      *LintResult
 	refs      *RefReport
-	probe     *ProbeReport
 	artifact  string
 	proposals *Proposals
 	seat      string // proposing seat for propose_fix attribution
@@ -458,7 +456,7 @@ func buildSeatTools(w *workspaceTools, seat SeatName) (*agentloop.ToolRegistry, 
 	reg := agentloop.NewToolRegistry()
 	for _, t := range []agentloop.Tool{
 		readFileTool{&ws}, listDirTool{&ws}, grepRepoTool{&ws},
-		reportTool{ToolGetLintReport, "Return the tier-0 lint report text.", func() string {
+		reportTool{ToolGetLintReport, "Return the mechanical findings report text.", func() string {
 			if ws.lint == nil || len(ws.lint.Hits) == 0 {
 				return "no lint hits"
 			}
@@ -475,17 +473,6 @@ func buildSeatTools(w *workspaceTools, seat SeatName) (*agentloop.ToolRegistry, 
 			var b strings.Builder
 			for _, r := range ws.refs.Unresolved {
 				fmt.Fprintf(&b, "unresolved %s %q line %d: %s\n", r.Type, r.Value, r.Line, r.Reason)
-			}
-			return b.String()
-		}},
-		reportTool{ToolGetProbeReport, "Return the probe divergence report text.", func() string {
-			if ws.probe == nil {
-				return "no probe report (tier 0 only)"
-			}
-			var b strings.Builder
-			fmt.Fprintf(&b, "runs=%d max_divergence=%.2f concrete_inputs=%t\n", ws.probe.Runs, ws.probe.MaxDivergence, ws.probe.ConcreteInputs)
-			for _, name := range ws.probe.Inputs {
-				fmt.Fprintf(&b, "input %s divergence=%.2f\n", name, ws.probe.Divergence[name])
 			}
 			return b.String()
 		}},

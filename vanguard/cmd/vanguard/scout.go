@@ -11,37 +11,19 @@ import (
 	"github.com/vanguard-lint/vanguard/internal/scout"
 )
 
-// scoutCmd wires the council reviewer: config management plus artifact review.
-// Exit codes follow the design contract: 0 clean, 3 open MAJOR, 4 config error.
+// scoutCmd is the council reviewer: one command evaluates a markdown file;
+// `scout config` manages wiring and policy. Exit codes follow the design
+// contract: 0 clean, 3 open MAJOR, 4 execution or config error.
 func scoutCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "scout",
-		Short: "council review for prompts, skills, and specs (never edits artifacts)",
-	}
-	cmd.AddCommand(scoutReviewCmd(), scoutLintCmd(), scoutConfigCmd())
-	return cmd
-}
-
-func scoutReviewCmd() *cobra.Command {
 	var (
-		kind        string
-		criticality string
-		tier        int
-		format      string
-		output      string
+		format string
+		output string
 	)
 	cmd := &cobra.Command{
-		Use:   "review <artifact>",
-		Short: "tiered council review: gates, reference check, probe, seats, chairman",
+		Use:   "scout <file>",
+		Short: "council review for a markdown file (never edits artifacts)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if criticality != "" {
-				switch strings.ToUpper(criticality) {
-				case "LOW", "NORMAL", "HIGH", "CRITICAL":
-				default:
-					return fmt.Errorf("unknown criticality %q (use LOW, NORMAL, HIGH, or CRITICAL)", criticality)
-				}
-			}
 			store, err := findStore()
 			if err != nil {
 				return err
@@ -50,84 +32,19 @@ func scoutReviewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			opts := scout.ReviewOptions{
-				ArtifactPath:        args[0],
-				KindOverride:        kind,
-				CriticalityOverride: criticality,
-				StoreDir:            store,
-			}
-			if tier >= 0 {
-				t := tier
-				opts.TierOverride = &t
-			}
-			rep, proposals, err := scout.Review(context.Background(), cfg, opts)
+			rep, proposals, err := scout.Review(context.Background(), cfg, scout.ReviewOptions{
+				ArtifactPath: args[0],
+				StoreDir:     store,
+			})
 			if err != nil {
 				return err
 			}
-			pl := proposals.List()
-			return emitScout(rep, pl, format, output)
+			return emitScout(rep, proposals.List(), format, output)
 		},
 	}
-	cmd.Flags().StringVar(&kind, "kind", "", "artifact kind: prompt|skill|spec (default: frontmatter)")
-	cmd.Flags().StringVar(&criticality, "criticality", "", "LOW|NORMAL|HIGH|CRITICAL (default: frontmatter or NORMAL)")
-	cmd.Flags().IntVar(&tier, "tier", -1, "force tier 0|1|2 (default: auto by criticality)")
 	cmd.Flags().StringVarP(&format, "format", "f", "text", "output format: text|json")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write the JSON report to a file")
-	return cmd
-}
-
-func scoutLintCmd() *cobra.Command {
-	var (
-		kind string
-	)
-	cmd := &cobra.Command{
-		Use:   "lint <artifact>",
-		Short: "tier 0 mechanical gates only (secrets, encoding, sections, budget)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			data, err := os.ReadFile(args[0])
-			if err != nil {
-				return fmt.Errorf("read artifact: %w", err)
-			}
-			text := strings.ReplaceAll(string(data), "\r\n", "\n")
-			k, err := resolveScoutKind(text, kind)
-			if err != nil {
-				return err
-			}
-			criticality := scout.ArtifactCriticalityOf(text)
-			// Workspace root enables the provenance rule to tell dangling
-			// lineage lines from in-workspace cross-references.
-			store, err := findStore()
-			if err != nil {
-				return err
-			}
-			cfg, err := scout.LoadConfig(store)
-			if err != nil {
-				return err
-			}
-			root := cfg.WorkspaceRoot
-			if root == "" {
-				root = repoRootOf(store)
-			}
-			res := scout.RunLint(text, k, criticality, root, cfg.BudgetLines)
-			for _, h := range res.Hits {
-				fmt.Printf("[%s] %s", strings.ToUpper(string(h.Severity)), h.Gate)
-				if h.Line > 0 {
-					fmt.Printf(" line %d", h.Line)
-				}
-				fmt.Printf(" rule=%s: %s\n", h.Rule, h.Detail)
-			}
-			if res.Blocked {
-				fmt.Printf("BLOCKED by gate %s\n", res.Blocker)
-				os.Exit(3)
-			}
-			if len(res.Hits) == 0 {
-				fmt.Println("no lint hits")
-			}
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&kind, "kind", "", "artifact kind: prompt|skill|spec (default: frontmatter)")
+	cmd.AddCommand(scoutConfigCmd())
 	return cmd
 }
 
@@ -196,9 +113,6 @@ func scoutProviderCmd() *cobra.Command {
 					return err
 				}
 				fmt.Printf("provider %q saved to the user config (~/.vanguard/scout.yaml, never committed; key read from $%s at call time)\n", args[0], keyEnv)
-				if len(cfg.ProbeModels) == 0 {
-					fmt.Printf("next: vanguard scout config model set probe %s/%s\n", args[0], models[0])
-				}
 				return nil
 			},
 		},
@@ -222,13 +136,6 @@ func scoutProviderCmd() *cobra.Command {
 				for _, p := range cfg.Providers {
 					fmt.Printf("%s  kind=%s base_url=%s api_key_env=$%s models=%s\n",
 						p.Name, p.Kind, p.BaseURL, p.APIKeyEnv, strings.Join(p.Models, ","))
-				}
-				if len(cfg.ProbeModels) > 0 {
-					var refs []string
-					for _, m := range cfg.ProbeModels {
-						refs = append(refs, m.String())
-					}
-					fmt.Printf("probe_models: %s\n", strings.Join(refs, ", "))
 				}
 				for seat, m := range cfg.SeatModels {
 					fmt.Printf("seat %s: %s\n", seat, m.String())
@@ -264,13 +171,6 @@ func scoutProviderCmd() *cobra.Command {
 						delete(cfg.SeatModels, seat)
 					}
 				}
-				var probeKept []scout.ModelRef
-				for _, m := range cfg.ProbeModels {
-					if m.Provider != args[0] {
-						probeKept = append(probeKept, m)
-					}
-				}
-				cfg.ProbeModels = probeKept
 				if err := cfg.SaveUser(); err != nil {
 					return err
 				}
@@ -288,12 +188,12 @@ func scoutProviderCmd() *cobra.Command {
 func scoutModelCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "model",
-		Short: "assign models to the probe fleet and seats",
+		Short: "assign models to seats and the judge",
 	}
 	cmd.AddCommand(
 		&cobra.Command{
-			Use:   "set <seat-or-probe> <provider/model>",
-			Short: "assign a model; seat names: probe (repeatable via add), judge, or a seat",
+			Use:   "set <seat> <provider/model>",
+			Short: "assign a model to a seat (or the judge with 'judge')",
 			Args:  cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				target, refStr := args[0], args[1]
@@ -313,23 +213,16 @@ func scoutModelCmd() *cobra.Command {
 				if _, err := cfg.Provider(ref.Provider); err != nil {
 					return fmt.Errorf("%w (add it first with: vanguard scout config provider add)", err)
 				}
-				if target == "probe" {
-					if err := cfg.AddProbeModel(ref); err != nil {
-						return err
-					}
-					fmt.Printf("probe fleet: %v\n", cfg.ProbeModelStrings())
-				} else {
-					if err := cfg.SetSeatModel(target, ref); err != nil {
-						return err
-					}
-					fmt.Printf("seat %s: %s\n", target, ref.String())
+				if err := cfg.SetSeatModel(target, ref); err != nil {
+					return err
 				}
+				fmt.Printf("seat %s: %s\n", target, ref.String())
 				return cfg.SaveUser()
 			},
 		},
 		&cobra.Command{
-			Use:   "clear <seat-or-probe>",
-			Short: "clear a seat assignment (or the whole probe fleet with 'probe')",
+			Use:   "clear <seat>",
+			Short: "clear a seat assignment",
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				store, err := findStore()
@@ -340,33 +233,14 @@ func scoutModelCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if args[0] == "probe" {
-					cfg.ProbeModels = nil
-				} else {
-					if cfg.SeatModels != nil {
-						delete(cfg.SeatModels, args[0])
-					}
+				if cfg.SeatModels != nil {
+					delete(cfg.SeatModels, args[0])
 				}
 				return cfg.SaveUser()
 			},
 		},
 	)
 	return cmd
-}
-
-// resolveScoutKind mirrors scout review's kind resolution for lint.
-func resolveScoutKind(text, override string) (scout.ArtifactKind, error) {
-	if override != "" {
-		k := scout.ArtifactKind(strings.ToLower(override))
-		if k != scout.KindPrompt && k != scout.KindSkill && k != scout.KindSpec {
-			return "", fmt.Errorf("unknown kind %q (use prompt, skill, or spec)", override)
-		}
-		return k, nil
-	}
-	if k, ok := scout.ArtifactKindOf(text); ok {
-		return k, nil
-	}
-	return "", fmt.Errorf("artifact kind unknown: add `kind: prompt|skill|spec` frontmatter or pass --kind")
 }
 
 // repoRootOf returns the parent of the .vanguard directory.

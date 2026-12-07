@@ -12,11 +12,10 @@ import (
 // inside clusters (which originates from the seats themselves).
 func RenderText(rep *RunReport, proposals []FixProposal) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "scout review: %s (kind=%s criticality=%s tier=%d)\n",
-		fileBase(rep.Artifact), rep.Kind, rep.Criticality, rep.Tier)
+	fmt.Fprintf(&b, "scout: %s\n", fileBase(rep.Artifact))
 
 	if len(rep.Lint) > 0 {
-		b.WriteString("\n== Tier 0 gates ==\n")
+		b.WriteString("\n== Mechanical checks ==\n")
 		for _, h := range rep.Lint {
 			fmt.Fprintf(&b, "  [%s] %s", strings.ToUpper(string(h.Severity)), h.Gate)
 			if h.Line > 0 {
@@ -25,32 +24,14 @@ func RenderText(rep *RunReport, proposals []FixProposal) string {
 			fmt.Fprintf(&b, " rule=%s: %s\n", h.Rule, h.Detail)
 		}
 	}
-	if rep.Tier > 0 {
-		if rep.Probe != nil {
-			b.WriteString("\n== Probe ==\n")
-			fmt.Fprintf(&b, "  runs=%d models=%s max_divergence=%.2f unparsed_plans=%d concrete_inputs=%t\n",
-				rep.Probe.Runs, strings.Join(rep.Probe.Models, ","), rep.Probe.MaxDivergence, rep.Probe.UnparsedPlans, rep.Probe.ConcreteInputs)
-			for _, in := range rep.Probe.Inputs {
-				mark := " "
-				for _, over := range rep.Probe.OverThreshold {
-					if over == in {
-						mark = "!"
-					}
-				}
-				fmt.Fprintf(&b, "  %s %-12s divergence=%.2f\n", mark, in, rep.Probe.Divergence[in])
-			}
-		} else if rep.ProbeSkipped {
-			b.WriteString("\n== Probe ==\n  skipped (non-executable kind: spec describes behavior, it does not execute)\n")
+	fmt.Fprintf(&b, "\nseats responded: %d/%d\n", rep.SeatsResponded, rep.SeatsTotal)
+	if len(rep.Rules) > 0 {
+		names := make([]string, 0, len(rep.Rules))
+		for name := range rep.Rules {
+			names = append(names, name)
 		}
-		fmt.Fprintf(&b, "seats responded: %d/%d\n", rep.SeatsResponded, rep.SeatsTotal)
-		if len(rep.Rules) > 0 {
-			names := make([]string, 0, len(rep.Rules))
-			for name := range rep.Rules {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			fmt.Fprintf(&b, "rules from files: %s (%s)\n", strings.Join(names, ", "), ScoutRulesDir+"/")
-		}
+		sort.Strings(names)
+		fmt.Fprintf(&b, "rules from files: %s (%s)\n", strings.Join(names, ", "), ScoutRulesDir+"/")
 	}
 	if len(rep.Clusters) > 0 {
 		b.WriteString("\n== Clusters ==\n")
@@ -66,7 +47,7 @@ func RenderText(rep *RunReport, proposals []FixProposal) string {
 				fmt.Fprintf(&b, "      claim: %s\n", c.Rationale)
 			}
 		}
-	} else if rep.Tier > 0 && len(rep.Errors) == 0 {
+	} else if len(rep.Errors) == 0 {
 		b.WriteString("\nNo findings.\n")
 	}
 	if len(proposals) > 0 {
@@ -121,10 +102,9 @@ func RenderJSON(rep *RunReport, proposals []FixProposal) (string, error) {
 	return string(data), nil
 }
 
-// ExitCode maps the report to the design §8 contract:
-// 0 = clean, 3 = open MAJOR clusters (or tier-0 block), 4 = execution
-// failure (no seat responded, or every probe run failed) — a council that
-// could not run is never reported as "clean".
+// ExitCode maps the report to the design contract:
+// 0 = clean, 3 = open MAJOR clusters, 4 = execution failure (no seat
+// responded) — a council that could not run is never reported as "clean".
 func ExitCode(rep *RunReport) int {
 	if rep.ExecutionFailed {
 		return 4

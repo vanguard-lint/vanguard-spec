@@ -16,7 +16,6 @@ func TestConfigRoundtrip(t *testing.T) {
 			Name: "p", Kind: "openai-compat", BaseURL: "https://example.test/v1",
 			APIKeyEnv: "P_KEY", Models: []string{"m1"},
 		}},
-		ProbeModels: []ModelRef{{Provider: "p", Model: "m1"}},
 	}
 	if err := cfg.SaveUser(); err != nil {
 		t.Fatalf("save user: %v", err)
@@ -52,7 +51,7 @@ func TestLoadConfigMergesUserWiringWithStorePolicy(t *testing.T) {
 		t.Fatalf("save user: %v", err)
 	}
 	store := t.TempDir()
-	policy := &Config{ProbeRuns: 5, MaxDivergence: 0.5, BudgetLines: map[string]int{"spec": 400}}
+	policy := &Config{Language: "vi"}
 	if err := policy.SavePolicy(store); err != nil {
 		t.Fatalf("save policy: %v", err)
 	}
@@ -63,7 +62,7 @@ func TestLoadConfigMergesUserWiringWithStorePolicy(t *testing.T) {
 	if len(merged.Providers) != 1 || merged.Providers[0].Name != "p" {
 		t.Fatalf("wiring lost: %+v", merged.Providers)
 	}
-	if merged.ProbeRuns != 5 || merged.MaxDivergence != 0.5 || merged.BudgetLines["spec"] != 400 {
+	if merged.Language != "vi" {
 		t.Fatalf("policy not overlaid: %+v", merged)
 	}
 	if _, ok := merged.SeatModels["judge"]; !ok {
@@ -92,7 +91,7 @@ func TestMigrateWiringMovesWiringToUserConfig(t *testing.T) {
 	userDir := t.TempDir()
 	withUserConfigPath(t, userDir)
 	store := t.TempDir()
-	storeYaml := "language: en\nprobe_runs: 1\nproviders:\n  - name: p\n    kind: openai-compat\n    base_url: https://example.test/v1\n    api_key_env: P_KEY\n    models:\n      - m1\nseat_models:\n  judge:\n    provider: p\n    model: m1\n"
+	storeYaml := "language: en\nproviders:\n  - name: p\n    kind: openai-compat\n    base_url: https://example.test/v1\n    api_key_env: P_KEY\n    models:\n      - m1\nseat_models:\n  judge:\n    provider: p\n    model: m1\n"
 	if err := os.WriteFile(filepath.Join(store, ConfigFileName), []byte(storeYaml), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +107,7 @@ func TestMigrateWiringMovesWiringToUserConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load after migrate: %v", err)
 	}
-	if len(merged.Providers) != 1 || merged.ProbeRuns != 1 {
+	if len(merged.Providers) != 1 || merged.Language != "en" {
 		t.Fatalf("merged view broken: %+v", merged)
 	}
 	// The store file no longer carries wiring (parse, don't grep).
@@ -178,7 +177,7 @@ func TestConfigValidateFailures(t *testing.T) {
 
 func TestRefForFallback(t *testing.T) {
 	cfg := scoutTestConfig("https://example.test")
-	ref, err := cfg.RefFor(SeatClarity) // unassigned → primary (first probe model)
+	ref, err := cfg.RefFor(SeatClarity) // unassigned → primary (first provider model)
 	if err != nil {
 		t.Fatalf("RefFor: %v", err)
 	}
@@ -208,23 +207,10 @@ func TestAPIKeyFromEnv(t *testing.T) {
 	}
 }
 
-func TestAddProbeModelDuplicate(t *testing.T) {
-	cfg := scoutTestConfig("https://example.test")
-	if err := cfg.AddProbeModel(ModelRef{Provider: "mock", Model: "m1"}); err == nil {
-		t.Fatal("duplicate probe model must fail")
-	}
-	if err := cfg.AddProbeModel(ModelRef{Provider: "mock", Model: "m3"}); err != nil {
-		t.Fatalf("new probe model rejected: %v", err)
-	}
-	if len(cfg.ProbeModelStrings()) != 3 {
-		t.Fatalf("fleet = %v", cfg.ProbeModelStrings())
-	}
-}
-
 func TestDefaultsFill(t *testing.T) {
 	cfg := &Config{}
 	cfg.defaults()
-	if cfg.Language != "en" || cfg.ProbeRuns != 2 || cfg.MaxDivergence != 0.34 {
+	if cfg.Language != "en" {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 }

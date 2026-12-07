@@ -74,7 +74,5 @@ func scoutTestConfig(baseURL string) *Config {
 			Name: "mock", Kind: "openai-compat", BaseURL: baseURL,
 			APIKeyEnv: "SCOUT_TEST_KEY", Models: []string{"m1", "m2"},
 		}},
-		ProbeModels: []ModelRef{{Provider: "mock", Model: "m1"}, {Provider: "mock", Model: "m2"}},
-		ProbeRuns:   1,
 	}
 }

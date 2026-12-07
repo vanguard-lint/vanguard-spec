@@ -71,7 +71,7 @@ func seatPrompt(seat SeatName, language, lens string) string {
 		fmt.Sprintf("- Write rationale and failure_scenario prose in %s. Field names stay English.", language),
 		"",
 		"Evidence discipline: you may claim at most 'quoted'. 'mechanical' and 'reproduced'",
-		"are reserved for code gates and are capped to 'quoted' if you claim them.",
+		"are reserved for mechanical code checks and are capped to 'quoted' if you claim them.",
 	}, "\n")
 }
 
@@ -101,40 +101,15 @@ func judgePrompt(language, lens string) string {
 	}, "\n")
 }
 
-// inputMaterializerPrompt turns a generic default-input description into one
-// concrete value shared by every probe run.
-func inputMaterializerPrompt() string {
-	return strings.Join([]string{
-		"Turn the described input into ONE concrete, realistic value for executing an artifact.",
-		"Example: \"A boundary input: missing field, empty value, or maximum size.\" → \"the empty string\".",
-		"Output STRICT JSON only:",
-		`{"input":"<the concrete value>"}`,
-	}, "\n")
-}
-
-// planPrompt is the probe user prompt requesting a decision plan (design §5).
-func planPrompt(input string) string {
-	return strings.Join([]string{
-		"Execute the artifact's instructions for the following input, planning only (no side effects).",
-		"",
-		"INPUT:",
-		input,
-		"",
-		"Respond with STRICT JSON only:",
-		`{"steps":[{"action":"<verb>","target":"<what it applies to>","condition":"<when/why>"}]}`,
-		"- 1 to 12 steps. If the artifact tells you to stop or reject, encode that as a single stop step.",
-	}, "\n")
-}
-
 // seatUserPrompt builds the user message: artifact plus mechanical context.
-func seatUserPrompt(artifact string, lint *LintResult, refs *RefReport, probe *ProbeReport) string {
+func seatUserPrompt(artifact string, lint *LintResult, refs *RefReport) string {
 	var b strings.Builder
 	b.WriteString("ARTIFACT UNDER REVIEW (line numbers 1-based):\n\n")
 	for i, line := range strings.Split(artifact, "\n") {
 		fmt.Fprintf(&b, "%4d | %s\n", i+1, line)
 	}
 	if lint != nil && len(lint.Hits) > 0 {
-		b.WriteString("\nTIER-0 LINT REPORT (code gates; context for your review, not your evidence level):\n")
+		b.WriteString("\nMECHANICAL FINDINGS (code checks; context for your review, not your evidence level):\n")
 		for _, h := range lint.Hits {
 			fmt.Fprintf(&b, "- %s line %d rule=%s severity=%s: %s\n", h.Gate, h.Line, h.Rule, h.Severity, h.Detail)
 		}
@@ -145,71 +120,5 @@ func seatUserPrompt(artifact string, lint *LintResult, refs *RefReport, probe *P
 			fmt.Fprintf(&b, "- %s %q line %d: %s\n", r.Type, r.Value, r.Line, r.Reason)
 		}
 	}
-	if probe != nil && len(probe.OverThreshold) > 0 {
-		b.WriteString("\nPROBE DIVERGENCE above threshold on inputs: " +
-			strings.Join(probe.OverThreshold, ", ") + "\n")
-		b.WriteString("This is a global signal: find the sentences that allow the differing behaviors\n" +
-			"and report them with a quote from the artifact as your evidence.\n")
-	}
 	return b.String()
-}
-
-// ArtifactKindOf parses `kind:` from YAML frontmatter (exported for cmd use).
-func ArtifactKindOf(artifact string) (ArtifactKind, bool) {
-	return artifactKindFromFrontmatter(artifact)
-}
-
-// ArtifactCriticalityOf parses `criticality:` from frontmatter (default NORMAL).
-func ArtifactCriticalityOf(artifact string) string {
-	return artifactCriticalityFromFrontmatter(artifact)
-}
-
-// artifactKindFromFrontmatter parses `kind:` from YAML frontmatter, if any.
-func artifactKindFromFrontmatter(artifact string) (ArtifactKind, bool) {
-	lines := strings.Split(artifact, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return "", false
-	}
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			break
-		}
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "kind:") {
-			switch strings.TrimSpace(strings.TrimPrefix(lower, "kind:")) {
-			case "prompt":
-				return KindPrompt, true
-			case "skill":
-				return KindSkill, true
-			case "spec":
-				return KindSpec, true
-			}
-		}
-	}
-	return "", false
-}
-
-// artifactCriticalityFromFrontmatter parses `criticality:` (default NORMAL).
-func artifactCriticalityFromFrontmatter(artifact string) string {
-	lines := strings.Split(artifact, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return "NORMAL"
-	}
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			break
-		}
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "criticality:") {
-			switch strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(lower, "criticality:"))) {
-			case "LOW":
-				return "LOW"
-			case "HIGH":
-				return "HIGH"
-			case "CRITICAL":
-				return "CRITICAL"
-			}
-		}
-	}
-	return "NORMAL"
 }

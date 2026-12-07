@@ -45,9 +45,9 @@ const (
 	SeatJudge        SeatName = "judge"
 )
 
-// Tier1Seats / Tier2Seats are the seat rosters per tier (design §6).
-var Tier1Seats = []SeatName{SeatImplementer, SeatCutter}
-var Tier2Seats = []SeatName{SeatClarity, SeatConsistency, SeatCompleteness, SeatLoophole, SeatEconomy}
+// CouncilSeats is the seat roster: every file gets the full council.
+var CouncilSeats = []SeatName{SeatImplementer, SeatCutter, SeatClarity,
+	SeatConsistency, SeatCompleteness, SeatLoophole, SeatEconomy}
 
 // Config is .vanguard/scout.yaml. Prompt/schema fields are always English;
 // `Language` only controls the prose language of rationales and reports.
@@ -55,12 +55,8 @@ type Config struct {
 	Language      string              `yaml:"language"`       // prose language, default "en"
 	WorkspaceRoot string              `yaml:"workspace_root"` // default: repo root containing .vanguard
 	Providers     []ProviderConfig    `yaml:"providers"`
-	ProbeModels   []ModelRef          `yaml:"probe_models"` // K models for probes (default: first provider model)
-	SeatModels    map[string]ModelRef `yaml:"seat_models"`  // seat name -> model (default: first provider model)
+	SeatModels    map[string]ModelRef `yaml:"seat_models"` // seat name -> model (default: first provider model)
 	JudgeModel    ModelRef            `yaml:"judge_model"`
-	ProbeRuns     int                 `yaml:"probe_runs"`     // M per input, default 2
-	MaxDivergence float64             `yaml:"max_divergence"` // default 0.34
-	BudgetLines   map[string]int      `yaml:"budget_lines"`   // kind -> max lines
 }
 
 // UserConfigDir returns the user-level scout config directory (~/.vanguard).
@@ -111,7 +107,6 @@ type userYAML struct {
 	Language      string              `yaml:"language,omitempty"`
 	WorkspaceRoot string              `yaml:"workspace_root,omitempty"`
 	Providers     []ProviderConfig    `yaml:"providers,omitempty"`
-	ProbeModels   []ModelRef          `yaml:"probe_models,omitempty"`
 	SeatModels    map[string]ModelRef `yaml:"seat_models,omitempty"`
 	JudgeModel    *ModelRef           `yaml:"judge_model,omitempty"`
 }
@@ -127,7 +122,6 @@ func (c *Config) SaveUser() error {
 		Language:      c.Language,
 		WorkspaceRoot: c.WorkspaceRoot,
 		Providers:     c.Providers,
-		ProbeModels:   c.ProbeModels,
 		SeatModels:    c.SeatModels,
 	}
 	if c.JudgeModel.Provider != "" || c.JudgeModel.Model != "" {
@@ -150,21 +144,15 @@ func (c *Config) SaveUser() error {
 // policyYAML renders the store's policy file: wiring-shaped fields never
 // appear, even as empty keys.
 type policyYAML struct {
-	Language      string         `yaml:"language,omitempty"`
-	ProbeRuns     int            `yaml:"probe_runs,omitempty"`
-	MaxDivergence float64        `yaml:"max_divergence,omitempty"`
-	BudgetLines   map[string]int `yaml:"budget_lines,omitempty"`
+	Language string `yaml:"language,omitempty"`
 }
 
-// SavePolicy writes the policy fields (probe tuning, divergence, budgets)
-// back to the store's scout.yaml. LLM wiring is never written to the store —
-// the committed repo must not carry base URLs or key env names.
+// SavePolicy writes the policy fields (the report language) back to the
+// store's scout.yaml. LLM wiring is never written to the store — the
+// committed repo must not carry base URLs or key env names.
 func (c *Config) SavePolicy(storeDir string) error {
 	out := policyYAML{
-		Language:      c.Language,
-		ProbeRuns:     c.ProbeRuns,
-		MaxDivergence: c.MaxDivergence,
-		BudgetLines:   c.BudgetLines,
+		Language: c.Language,
 	}
 	data, err := yaml.Marshal(out)
 	if err != nil {
@@ -179,7 +167,7 @@ func (c *Config) SavePolicy(storeDir string) error {
 
 // hasWiring reports whether the config carries LLM wiring fields.
 func (c *Config) hasWiring() bool {
-	return len(c.Providers) > 0 || len(c.ProbeModels) > 0 || len(c.SeatModels) > 0 ||
+	return len(c.Providers) > 0 || len(c.SeatModels) > 0 ||
 		c.JudgeModel.Provider != "" || c.JudgeModel.Model != ""
 }
 
@@ -206,20 +194,11 @@ func LoadConfig(storeDir string) (*Config, error) {
 	}
 	if repo.hasWiring() {
 		return nil, fmt.Errorf(
-			"%s carries LLM wiring (providers/probe_models/seat_models/judge_model); provider wiring must live in the user config (~/.vanguard/%s), never in the committed store — run `vanguard scout config migrate`",
+			"%s carries LLM wiring (providers/seat_models/judge_model); provider wiring must live in the user config (~/.vanguard/%s), never in the committed store — run `vanguard scout config migrate`",
 			path, ConfigFileName)
 	}
 	if repo.Language != "" {
 		merged.Language = repo.Language
-	}
-	if repo.ProbeRuns > 0 {
-		merged.ProbeRuns = repo.ProbeRuns
-	}
-	if repo.MaxDivergence > 0 && repo.MaxDivergence < 1 {
-		merged.MaxDivergence = repo.MaxDivergence
-	}
-	if len(repo.BudgetLines) > 0 {
-		merged.BudgetLines = repo.BudgetLines
 	}
 	return merged, nil
 }
@@ -253,18 +232,6 @@ func MigrateWiring(storeDir string) (string, error) {
 			user.Providers = append(user.Providers, p)
 		}
 	}
-	for _, m := range repo.ProbeModels {
-		dup := false
-		for _, u := range user.ProbeModels {
-			if u == m {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			user.ProbeModels = append(user.ProbeModels, m)
-		}
-	}
 	if user.SeatModels == nil {
 		user.SeatModels = map[string]ModelRef{}
 	}
@@ -287,16 +254,13 @@ func MigrateWiring(storeDir string) (string, error) {
 	}
 	// The user file now owns wiring; rewrite the store with policy only.
 	policy := &Config{
-		Language:      repo.Language,
-		ProbeRuns:     repo.ProbeRuns,
-		MaxDivergence: repo.MaxDivergence,
-		BudgetLines:   repo.BudgetLines,
+		Language: repo.Language,
 	}
 	if err := policy.SavePolicy(storeDir); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("moved %d provider(s), %d probe model(s), %d seat assignment(s) to %s; store config now holds policy only",
-		len(repo.Providers), len(repo.ProbeModels), len(repo.SeatModels), "the user config (~/.vanguard/scout.yaml)"), nil
+	return fmt.Sprintf("moved %d provider(s), %d seat assignment(s) to %s; store config now holds policy only",
+		len(repo.Providers), len(repo.SeatModels), "the user config (~/.vanguard/scout.yaml)"), nil
 }
 
 // defaults fills unset fields; called after load, before use.
@@ -304,20 +268,11 @@ func (c *Config) defaults() {
 	if strings.TrimSpace(c.Language) == "" {
 		c.Language = "en"
 	}
-	if c.ProbeRuns <= 0 {
-		c.ProbeRuns = 2
-	}
-	if c.MaxDivergence <= 0 || c.MaxDivergence >= 1 {
-		c.MaxDivergence = 0.34
-	}
 }
 
-// PrimaryRef returns the first probe model or, failing that, the first
-// provider's first model — the default for any unconfigured seat.
+// PrimaryRef returns the first provider's first model — the default for any
+// unconfigured seat.
 func (c *Config) PrimaryRef() (ModelRef, error) {
-	if len(c.ProbeModels) > 0 {
-		return c.ProbeModels[0], nil
-	}
 	if len(c.Providers) > 0 && len(c.Providers[0].Models) > 0 {
 		return ModelRef{Provider: c.Providers[0].Name, Model: c.Providers[0].Models[0]}, nil
 	}
@@ -342,26 +297,6 @@ func (c *Config) JudgeRef() (ModelRef, error) {
 		return c.JudgeModel, nil
 	}
 	return c.RefFor(SeatJudge)
-}
-
-// ProbeModelStrings renders the probe fleet for display.
-func (c *Config) ProbeModelStrings() []string {
-	out := make([]string, 0, len(c.ProbeModels))
-	for _, m := range c.ProbeModels {
-		out = append(out, m.String())
-	}
-	return out
-}
-
-// AddProbeModel appends to the probe fleet, rejecting duplicates.
-func (c *Config) AddProbeModel(ref ModelRef) error {
-	for _, m := range c.ProbeModels {
-		if m == ref {
-			return fmt.Errorf("model %s already in the probe fleet", ref.String())
-		}
-	}
-	c.ProbeModels = append(c.ProbeModels, ref)
-	return nil
 }
 
 // SetSeatModel assigns one seat; unknown seats fail with the roster.
@@ -432,9 +367,17 @@ func (c *Config) Validate() error {
 		}
 	}
 	for seat := range c.SeatModels {
-		switch SeatName(seat) {
-		case Tier1Seats[0], Tier1Seats[1], Tier2Seats[0], Tier2Seats[1], Tier2Seats[2], Tier2Seats[3], Tier2Seats[4], SeatJudge:
-		default:
+		valid := false
+		for _, s := range CouncilSeats {
+			if SeatName(seat) == s {
+				valid = true
+				break
+			}
+		}
+		if SeatName(seat) == SeatJudge {
+			valid = true
+		}
+		if !valid {
 			return fmt.Errorf("seat_models: unknown seat %q", seat)
 		}
 	}
@@ -446,14 +389,9 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// validateModelRefs checks that probe, seat, and judge model references
-// resolve to a configured provider model.
+// validateModelRefs checks that seat and judge model references resolve to
+// a configured provider model.
 func (c *Config) validateModelRefs() error {
-	for _, m := range c.ProbeModels {
-		if !c.modelRefValid(m) {
-			return fmt.Errorf("probe_models: %s references an unknown provider/model", m.String())
-		}
-	}
 	for seat, m := range c.SeatModels {
 		if (m.Provider != "" || m.Model != "") && !c.modelRefValid(m) {
 			return fmt.Errorf("seat_models[%s]: %s references an unknown provider/model", seat, m.String())

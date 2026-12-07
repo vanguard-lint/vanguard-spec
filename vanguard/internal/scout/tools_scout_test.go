@@ -124,10 +124,10 @@ func TestSeatToolRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildSeatTools: %v", err)
 	}
-	if reg.Len() != 7 {
-		t.Fatalf("expected 7 tools, got %d", reg.Len())
+	if reg.Len() != 6 {
+		t.Fatalf("expected 6 tools, got %d", reg.Len())
 	}
-	for _, name := range []string{ToolReadFile, ToolListDir, ToolGrepRepo, ToolGetLintReport, ToolGetRefReport, ToolGetProbeReport, ToolProposeFix} {
+	for _, name := range []string{ToolReadFile, ToolListDir, ToolGrepRepo, ToolGetLintReport, ToolGetRefReport, ToolProposeFix} {
 		if _, ok := reg.Get(name); !ok {
 			t.Fatalf("tool %s missing", name)
 		}

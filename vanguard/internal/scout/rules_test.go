@@ -12,7 +12,7 @@ import (
 // emptied markdown file breaks the build here instead of silently degrading
 // a seat to the generic lens.
 func TestEmbeddedRulesComplete(t *testing.T) {
-	roster := append(append([]SeatName{}, Tier1Seats...), Tier2Seats...)
+	roster := CouncilSeats
 	for _, seat := range roster {
 		lens, ok := embeddedLens(string(seat))
 		if !ok {
@@ -41,14 +41,14 @@ func TestEmbeddedRulesComplete(t *testing.T) {
 }
 
 func TestLoadLensesMissingFilesFallBack(t *testing.T) {
-	lenses, fromFiles, err := LoadLenses(t.TempDir(), Tier1Seats)
+	lenses, fromFiles, err := LoadLenses(t.TempDir(), CouncilSeats)
 	if err != nil {
 		t.Fatalf("empty store must load clean, got %v", err)
 	}
 	if len(fromFiles) != 0 {
 		t.Fatalf("no files written, got %v", fromFiles)
 	}
-	for _, s := range Tier1Seats {
+	for _, s := range CouncilSeats {
 		if lenses[string(s)] != "" {
 			t.Fatalf("missing file must map to built-in (empty), got %q for %s", lenses[string(s)], s)
 		}
@@ -69,7 +69,7 @@ func TestLoadLensesOverrideAndJudge(t *testing.T) {
 	}
 	write("clarity.md", "You are the CLARITY seat.\r\nChecklist:\r\n- CLAR-01 [BLOCK] undefined term used as defined.\r\n")
 	write("judge.md", "You are the JUDGE. Rule files version with the store.")
-	roster := append(append([]SeatName{}, Tier1Seats...), Tier2Seats...)
+	roster := CouncilSeats
 	lenses, fromFiles, err := LoadLenses(store, roster)
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -107,7 +107,7 @@ func TestLoadLensesEmptyFileFailsLoud(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rulesDir, "cutter.md"), []byte("   \n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := LoadLenses(store, Tier1Seats); err == nil {
+	if _, _, err := LoadLenses(store, CouncilSeats); err == nil {
 		t.Fatal("empty rule file must fail loud")
 	}
 }

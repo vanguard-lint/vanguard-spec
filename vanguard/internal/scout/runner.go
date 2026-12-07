@@ -199,14 +199,14 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 // runSeat invokes one seat and parses its findings JSON. Parse or schema
 // failures are recorded and the seat's vote is discarded (fail-closed).
 func runSeat(ctx context.Context, caller *modelCaller, seat SeatName, lens, artifact string,
-	lint *LintResult, refs *RefReport, probe *ProbeReport, lineCount int) ([]Finding, []string, error) {
+	lint *LintResult, refs *RefReport, lineCount int) ([]Finding, []string, error) {
 
 	ref, err := caller.cfg.RefFor(seat)
 	if err != nil {
 		return nil, nil, err
 	}
 	system := seatPrompt(seat, caller.cfg.Language, lens)
-	user := seatUserPrompt(artifact, lint, refs, probe)
+	user := seatUserPrompt(artifact, lint, refs)
 	answer, err := caller.ask(ctx, ref, system, user, string(seat))
 	if err != nil {
 		return nil, nil, err

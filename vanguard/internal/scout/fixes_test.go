@@ -11,88 +11,36 @@ import (
 )
 
 // Invariant tests added after the independent code review: each one pins a
-// design §13 guarantee that was previously only prompt-enforced.
+// design guarantee that was previously only prompt-enforced.
 
-func TestProvenanceResolvingTargetAllowed(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "notes.md"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	spec := specFixture() + "\nReference: notes.md for context.\n"
-	res := RunLint(spec, KindSpec, "NORMAL", root, nil)
-	if res.Blocked {
-		t.Fatalf("in-workspace cross-reference must not block: %+v", res.Hits)
-	}
-	// Same shape, dangling target: blocks.
-	spec = specFixture() + "\nSource design: outside-doc.md (Vietnamese).\n"
-	res = RunLint(spec, KindSpec, "NORMAL", root, nil)
-	if !res.Blocked || res.Blocker != GateExternalRefs {
-		t.Fatalf("dangling provenance must block, got blocker=%s", res.Blocker)
-	}
-}
-
-// specFixture is a minimal complete spec used by lint tests.
+// specFixture is a minimal document used by lint tests.
 func specFixture() string {
 	return "---\nkind: spec\n---\n# Goal\ndo things.\n\n# Terms\nx: y.\n\n# Behavior\ndoes things.\n\n# Error cases\nbad input rejected.\n\n# Acceptance criteria\n1. Works.\n\n# Dependencies\nnone.\n"
 }
 
-func TestLintFalsePositiveRegressions(t *testing.T) {
-	base := specFixture()
-	cases := []struct {
-		name, line string
-	}{
-		{"url_home", "See https://x.com/home/page and https://y/Users/joe for details."},
-		{"negated_external", "Do not fetch external documents; the artifact is self-contained."},
-		{"password_prose", "The password: must never be logged."},
-		{"fence_abs_path", "Example:\n```\nread C:\\Users\\admin\\notes\\plan.md\n```\n"},
-		{"version_numbers", "Version `v1.1` and threshold `0.34` and host `127.0.0.1`."},
+// artifactForReview is a small document used by full-Review tests.
+const artifactForReview = "# Goal\ndo the thing.\n\n# Steps\n1. Read the config.\n2. Apply it.\n"
+
+func TestSecretScanFalsePositives(t *testing.T) {
+	// Prose that merely mentions credentials must not be masked...
+	cases := []string{
+		"The password: must never be logged.",
+		"Do not fetch external documents; the artifact is self-contained.",
+		"Version `v1.1` and threshold `0.34` and host `127.0.0.1`.",
 	}
-	for _, tc := range cases {
-		artifact := base + tc.line + "\n"
-		res := RunLint(artifact, KindSpec, "NORMAL", "", nil)
-		if res.Blocked {
-			t.Fatalf("%s: must not block (blocker=%s hits=%+v)", tc.name, res.Blocker, res.Hits)
+	for _, line := range cases {
+		clean, hits := SanitizeSecrets(specFixture() + "\n" + line + "\n")
+		if len(hits) != 0 {
+			t.Fatalf("%q: must not be redacted, got %+v", line, hits)
+		}
+		if clean != specFixture()+"\n"+line+"\n" {
+			t.Fatalf("%q: text changed without a hit", line)
 		}
 	}
-	// Positive controls still block.
-	still := []struct{ name, line string }{
-		{"self_admitted", "The reference lives outside this repository."},
-		{"abs_path", "Read C:\\Users\\admin\\notes\\plan.md first."},
-		{"password_literal", "password: hunter2222"},
-	}
-	for _, tc := range still {
-		artifact := base + tc.line + "\n"
-		res := RunLint(artifact, KindSpec, "NORMAL", "", nil)
-		if !res.Blocked {
-			t.Fatalf("%s: must still block", tc.name)
-		}
-	}
-}
-
-func TestSectionMatchWordBoundary(t *testing.T) {
-	// "how" must not match "Show"; "term" must not match "Determine".
-	lines := []string{"# Show results", "# Determine outcome"}
-	if sectionMatch(lines, []string{"step", "procedure", "how"}) {
-		t.Fatal("substring FP: 'how' matched 'Show'")
-	}
-	if !sectionMatch([]string{"# Steps"}, []string{"step", "how"}) {
-		t.Fatal("'step' must match 'Steps'")
-	}
-	if !sectionMatch([]string{"# Hard constraints"}, []string{"constraint", "must"}) {
-		t.Fatal("'constraint' must match 'Constraints'")
-	}
-}
-
-func TestSpecAcceptanceCriteriaNumbered(t *testing.T) {
-	doc := func(criteria string) string {
-		return strings.Replace(specFixture(), "1. Works.", criteria, 1)
-	}
-	if res := RunLint(doc("1. The command exits 0.\n2. No file is written.\n"), KindSpec, "NORMAL", "", nil); res.Blocked {
-		t.Fatalf("numbered criteria must pass: %+v", res.Hits)
-	}
-	res := RunLint(doc("- works\n- fast\n"), KindSpec, "NORMAL", "", nil)
-	if !res.Blocked || res.Blocker != GateSections {
-		t.Fatalf("unnumbered acceptance criteria must block at sections gate, got %+v", res.Hits)
+	// ...while real-looking secrets still are.
+	clean, hits := SanitizeSecrets(specFixture() + "\npassword: hunter2222\n")
+	if len(hits) == 0 || strings.Contains(clean, "hunter2222") {
+		t.Fatalf("password literal must be redacted: %q / %+v", clean, hits)
 	}
 }
 
@@ -125,53 +73,18 @@ func TestAllSeatsFailedIsExecutionFailure(t *testing.T) {
 	}
 	cfg := scoutTestConfig(baseURL)
 	cfg.defaults()
-	tier1 := 1
-	rep, _, err := Review(context.Background(), cfg, ReviewOptions{ArtifactPath: artifact, StoreDir: store, TierOverride: &tier1})
+	rep, _, err := Review(context.Background(), cfg, ReviewOptions{ArtifactPath: artifact, StoreDir: store})
 	if err != nil {
 		t.Fatalf("Review: %v", err)
 	}
 	if !rep.ExecutionFailed {
 		t.Fatalf("zero seats responded must set ExecutionFailed: %+v", rep)
 	}
-	if rep.SeatsResponded != 0 || rep.SeatsTotal != 2 {
+	if rep.SeatsResponded != 0 || rep.SeatsTotal != len(CouncilSeats) {
 		t.Fatalf("seats %d/%d", rep.SeatsResponded, rep.SeatsTotal)
 	}
 	if code := ExitCode(rep); code != 4 {
 		t.Fatalf("exit code = %d, want 4", code)
-	}
-}
-
-func TestProbeSkippedForSpec(t *testing.T) {
-	t.Setenv("SCOUT_TEST_KEY", "test-key")
-	planCalls := 0
-	baseURL := newMockLLM(t, func(system, user, model string) string {
-		if strings.Contains(user, "INPUT:") {
-			planCalls++
-		}
-		return `{"findings":[]}`
-	})
-	dir := t.TempDir()
-	store := filepath.Join(dir, ".vanguard")
-	if err := os.MkdirAll(store, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	spec := "---\nkind: spec\n---\n# Goal\nd.\n\n# Terms\nx: y.\n\n# Behavior\ndoes things.\n\n# Error cases\nbad input rejected.\n\n# Acceptance criteria\n1. exits 0.\n\n# Dependencies\nnone.\n"
-	artifact := filepath.Join(dir, "spec.md")
-	if err := os.WriteFile(artifact, []byte(spec), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg := scoutTestConfig(baseURL)
-	cfg.defaults()
-	tier1 := 1
-	rep, _, err := Review(context.Background(), cfg, ReviewOptions{ArtifactPath: artifact, StoreDir: store, TierOverride: &tier1})
-	if err != nil {
-		t.Fatalf("Review: %v", err)
-	}
-	if !rep.ProbeSkipped || rep.Probe != nil {
-		t.Fatalf("spec must skip the probe: skipped=%v probe=%+v", rep.ProbeSkipped, rep.Probe)
-	}
-	if planCalls != 0 {
-		t.Fatalf("probe plans must not run for a spec, planCalls=%d", planCalls)
 	}
 }
 

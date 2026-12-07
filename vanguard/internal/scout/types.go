@@ -1,5 +1,5 @@
 // Package scout implements the `vanguard scout` council reviewer for
-// prompts, skills, and specs. Normative design: .vanguard/docs/design/scout.md.
+// markdown artifacts. Normative design: .vanguard/docs/design/scout.md.
 //
 // Scout never edits artifacts: it reports findings, clusters them with a
 // code chairman, and produces fix proposals with preview diffs only.
@@ -66,15 +66,6 @@ const (
 	VerdictUnverifiedSuspicion Verdict = "UNVERIFIED_SUSPICION"
 )
 
-// ArtifactKind is the artifact type declared in frontmatter or flags.
-type ArtifactKind string
-
-const (
-	KindPrompt ArtifactKind = "prompt"
-	KindSkill  ArtifactKind = "skill"
-	KindSpec   ArtifactKind = "spec"
-)
-
 // LineSpan is a 1-based inclusive line range in the artifact.
 type LineSpan struct {
 	FromLine int `json:"from_line"`
@@ -125,7 +116,7 @@ type Cluster struct {
 	Fixes       []FixProposal `json:"fixes,omitempty"`
 }
 
-// LintHit is one tier-0 gate result (design §3).
+// LintHit is one mechanical check result (design: mechanical, not gates).
 type LintHit struct {
 	Gate     string   `json:"gate"`
 	Line     int      `json:"line,omitempty"`
@@ -148,28 +139,11 @@ type Ref struct {
 	Reason string `json:"reason,omitempty"` // why unresolved
 }
 
-// ProbeReport summarizes divergence across probe runs (design §5).
-type ProbeReport struct {
-	Runs           int                `json:"runs"`
-	Inputs         []string           `json:"inputs"`
-	Models         []string           `json:"models"`
-	Divergence     map[string]float64 `json:"divergence"` // input name -> score
-	OverThreshold  []string           `json:"over_threshold"`
-	MaxDivergence  float64            `json:"max_divergence"`
-	UnparsedPlans  int                `json:"unparsed_plans"`
-	ConcreteInputs bool               `json:"concrete_inputs,omitempty"`
-}
-
 // RunReport is the full structured output of one scout review.
 type RunReport struct {
 	Artifact       string                `json:"artifact"`
-	Kind           ArtifactKind          `json:"kind"`
-	Criticality    string                `json:"criticality"`
-	Tier           int                   `json:"tier"`
 	Lint           []LintHit             `json:"lint,omitempty"`
 	Refs           *RefReport            `json:"refs,omitempty"`
-	Probe          *ProbeReport          `json:"probe,omitempty"`
-	ProbeSkipped   bool                  `json:"probe_skipped,omitempty"`
 	Findings       []Finding             `json:"findings,omitempty"`
 	Clusters       []Cluster             `json:"clusters,omitempty"`
 	OpenMajor      int                   `json:"open_major"`
@@ -181,12 +155,12 @@ type RunReport struct {
 	// Rules maps seat/judge -> the external rule file (store-relative) whose
 	// lens replaced the built-in one; absent when every lens is built-in.
 	Rules map[string]string `json:"rules,omitempty"`
-	// ExecutionFailed marks provider-level failure (no seat responded, or
-	// every probe run failed): exit 4, never a silent "clean".
+	// ExecutionFailed marks provider-level failure (no seat responded):
+	// exit 4, never a silent "clean".
 	ExecutionFailed bool `json:"execution_failed,omitempty"`
 }
 
-// UsageEntry is per-tag (seat / probe / judge) model call accounting.
+// UsageEntry is per-tag (seat / judge) model call accounting.
 type UsageEntry struct {
 	Calls        int64 `json:"calls"`
 	InputTokens  int64 `json:"input_tokens"`
