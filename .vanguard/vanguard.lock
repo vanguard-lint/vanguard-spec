@@ -133,11 +133,11 @@
       "content_hash": "sha256:427a3106063f2054c6dfc2c0bfaa315471f2f4fe793813c4301d33ef91c5d90e"
     },
     "scout": {
-      "anchor": "fb54255b83073e15f95b30abcccb61e7d3c540ab",
-      "observed_at": "2026-12-07T13:42:16Z",
-      "scope_tree_hash": "sha256v2:3a34e2bf3bb14641cc3ed935771ff2101db534479e1e077722cf839d010d1c17",
-      "scope_file_count": 21,
-      "content_hash": "sha256:2541db5377e867837be881cc4ee523ddbc030f45f961ce237ac0577a7e3e124e"
+      "anchor": "ef40002ee6e9cdd0c7607c6767fb2d7a7b3364b9",
+      "observed_at": "2026-12-07T14:51:35Z",
+      "scope_tree_hash": "sha256v2:366eb76634a98310df4320d9d16b38e47fee50a65e0accf5a89a897a4c23528b",
+      "scope_file_count": 23,
+      "content_hash": "sha256:212960a5dec2c5e367949c839aea6af0608ca6bfb917fc98ea9b73673615635b"
     },
     "security": {
       "anchor": "79496bcbbe2ae2c68cab14554a80a25837ff94a8",
