@@ -11,6 +11,11 @@ defaults:
   run:
     working-directory: vanguard
 
+# Least privilege: build/test/lint only read the repository. Without this
+# block the GITHUB_TOKEN defaults to the write-scoped token of the caller.
+permissions:
+  contents: read
+
 jobs:
   build-test-lint:
     runs-on: ubuntu-latest

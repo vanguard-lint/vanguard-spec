@@ -13,6 +13,21 @@ case ":$PATH:" in
   *) PATH="/usr/bin:$PATH" ;;
 esac
 
+# gitleaks: block secrets and IP addresses from entering history
+# (.gitleaks.toml). Fail-closed: a missing tool blocks the commit too.
+command -v gitleaks >/dev/null 2>&1 || {
+  echo "pre-commit: BLOCKED - gitleaks not installed" >&2
+  echo "  Install: go install github.com/zricethezav/gitleaks/v8@latest" >&2
+  exit 1
+}
+gitleaks protect --staged -c .gitleaks.toml --redact --no-banner
+rc=$?
+[ "$rc" -eq 0 ] || {
+  echo "pre-commit: BLOCKED - staged content matches a leak rule (.gitleaks.toml)" >&2
+  echo "  Remove the secret, or if it is a false positive, adjust the config in the same commit." >&2
+  exit 1
+}
+
 prose=""
 code=""
 for f in $(git diff --cached --name-only --diff-filter=ACMR); do

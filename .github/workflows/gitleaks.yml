@@ -1,0 +1,23 @@
+name: gitleaks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  leaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history: detect scans every commit
+      # The official gitleaks-action@v2 requires a paid license on
+      # organization-owned repositories; the container image does not.
+      - name: gitleaks
+        uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1
+        with:
+          args: detect --source . --config .gitleaks.toml --redact --verbose

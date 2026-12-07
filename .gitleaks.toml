@@ -1,0 +1,57 @@
+# gitleaks config — vanguard-spec repo
+# Extends the gitleaks default rule set (~170 rules) with repo-specific rules.
+# Used by:
+#   - .githooks/pre-commit : gitleaks protect --staged -c .gitleaks.toml
+#   - CI (gitleaks.yml)    : gitleaks detect --baseline-path gitleaks-baseline.json -c .gitleaks.toml
+# Policy: secrets and IP addresses block the commit. Unlike workloop (LAN-only,
+# private mirror), vanguard-spec is a public open-source repo, so RFC1918
+# addresses are blocked too — internal topology must never enter history.
+
+title = "vanguard-spec gitleaks config"
+
+[extend]
+useDefault = true
+
+# ---------------------------------------------------------------- rules
+
+[[rules]]
+id = "public-ipv4"
+description = "Public IPv4 address — loopback, documentation, and resolver ranges are allowed"
+regex = '''\b(?:\d{1,3}\.){3}\d{1,3}\b'''
+[[rules.allowlists]]
+regexTarget = "match"
+regexes = [
+  # loopback + unspecified + link-local + multicast/reserved (tests bind here)
+  '''^(?:127\.|0\.|169\.254\.|2(?:2[4-9]|3[0-9]|4[0-9]|5[0-5])\.)''',
+  # documentation / fixture addresses: RFC 5737 TEST-NET, resolver, tutorial IP
+  '''^(?:1\.2\.3\.4|8\.8\.(?:8\.8|4\.4)|93\.184\.216\.34|192\.0\.2\.\d{1,3}|198\.51\.100\.\d{1,3}|203\.0\.113\.\d{1,3})$''',
+]
+[[rules.allowlists]]
+regexTarget = "line"
+description = "version pins like v1.2.3.4 and semantic versions are not IPs"
+regexes = ['''[a-z-]+\d*\.\d+\.\d+\.\d+\b''']
+
+[[rules]]
+id = "rfc1918-ipv4"
+description = "Private (RFC1918) IPv4 address — public repo, internal topology never enters history"
+regex = '''\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2[0-9]|3[01])\.\d{1,3}\.\d{1,3})\b'''
+
+[[rules]]
+id = "generic-bearer"
+description = "Bearer credential in a header or config line"
+regex = '''(?i)bearer\s+[A-Za-z0-9_\-\.=]{24,}'''
+[[rules.allowlists]]
+regexTarget = "line"
+description = "placeholders and references, not credentials"
+regexes = [
+  '''(?i)bearer\s+(?:<[^>]*>|\$\{?[A-Z_][A-Z0-9_]*\}?|YOUR[_A-Z]+|ghs_\*+)''',
+]
+
+# ------------------------------------------------------------ allowlist
+
+[allowlist]
+description = "Structural false positives and files that contain findings by definition"
+paths = [
+  '''(^|/)gitleaks-baseline\.json$''',
+  '''(^|/)\.gitleaks-report\.json$''',
+]
