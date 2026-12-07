@@ -154,8 +154,12 @@ func scoutProviderCmd() *cobra.Command {
 					fmt.Printf("%s  kind=%s base_url=%s api_key_env=$%s models=%s\n",
 						p.Name, p.Kind, p.BaseURL, p.APIKeyEnv, strings.Join(p.Models, ","))
 				}
-				for seat, m := range cfg.SeatModels {
-					fmt.Printf("seat %s: %s\n", seat, m.String())
+				for seat, refs := range cfg.SeatModels {
+					parts := make([]string, 0, len(refs))
+					for _, r := range refs {
+						parts = append(parts, r.String())
+					}
+					fmt.Printf("seat %s: %s\n", seat, strings.Join(parts, ", "))
 				}
 				return nil
 			},
@@ -183,9 +187,17 @@ func scoutProviderCmd() *cobra.Command {
 					}
 				}
 				cfg.Providers = kept
-				for seat, m := range cfg.SeatModels {
-					if m.Provider == args[0] {
+				for seat, refs := range cfg.SeatModels {
+					kept := scout.ModelRefList{}
+					for _, r := range refs {
+						if r.Provider != args[0] {
+							kept = append(kept, r)
+						}
+					}
+					if len(kept) == 0 {
 						delete(cfg.SeatModels, seat)
+					} else {
+						cfg.SeatModels[seat] = kept
 					}
 				}
 				if err := cfg.SaveUser(); err != nil {
@@ -210,7 +222,7 @@ func scoutModelCmd() *cobra.Command {
 	cmd.AddCommand(
 		&cobra.Command{
 			Use:   "set <seat> <provider/model>",
-			Short: "assign a model to a seat (or the judge with 'judge')",
+			Short: "replace a seat's staffing with one model (or the judge with 'judge')",
 			Args:  cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				target, refStr := args[0], args[1]
@@ -245,6 +257,44 @@ func scoutModelCmd() *cobra.Command {
 					return err
 				}
 				fmt.Printf("seat %s: %s\n", target, ref.String())
+				return cfg.SaveUser()
+			},
+		},
+		&cobra.Command{
+			Use:   "add <seat> <provider/model>",
+			Short: "append one model to a seat's staffing (same-seat models must differ)",
+			Args:  cobra.ExactArgs(2),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				target, refStr := args[0], args[1]
+				store, err := findStore()
+				if err != nil {
+					return err
+				}
+				cfg, err := scout.LoadConfig(store)
+				if err != nil {
+					return err
+				}
+				ref, err := parseModelRef(cfg, refStr)
+				if err != nil {
+					return err
+				}
+				prov, err := cfg.Provider(ref.Provider)
+				if err != nil {
+					return fmt.Errorf("%w (add it first with: vanguard scout config provider add)", err)
+				}
+				if len(prov.Models) != 0 && !slices.Contains(prov.Models, ref.Model) {
+					return fmt.Errorf("model %q is not listed on provider %q (configured: %s)",
+						ref.Model, ref.Provider, strings.Join(prov.Models, ", "))
+				}
+				if err := cfg.AddSeatModel(target, ref); err != nil {
+					return err
+				}
+				refs, _ := cfg.RefsFor(scout.SeatName(target))
+				shown := make([]string, 0, len(refs))
+				for _, r := range refs {
+					shown = append(shown, r.String())
+				}
+				fmt.Printf("seat %s: [%s]\n", target, strings.Join(shown, ", "))
 				return cfg.SaveUser()
 			},
 		},
