@@ -133,9 +133,9 @@
       "content_hash": "sha256:427a3106063f2054c6dfc2c0bfaa315471f2f4fe793813c4301d33ef91c5d90e"
     },
     "scout": {
-      "anchor": "b3bd0e32a914bedd35484950c097c15dcbf13d14",
-      "observed_at": "2026-12-07T13:41:10Z",
-      "scope_tree_hash": "sha256v2:730ad04b63a729b92d52358d09a7242fb3f09daae7becbae6d9ea1a288b44a11",
+      "anchor": "fb54255b83073e15f95b30abcccb61e7d3c540ab",
+      "observed_at": "2026-12-07T13:42:16Z",
+      "scope_tree_hash": "sha256v2:3a34e2bf3bb14641cc3ed935771ff2101db534479e1e077722cf839d010d1c17",
       "scope_file_count": 21,
       "content_hash": "sha256:2541db5377e867837be881cc4ee523ddbc030f45f961ce237ac0577a7e3e124e"
     },
