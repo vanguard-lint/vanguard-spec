@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // ReviewOptions configures one scout run.
@@ -168,6 +169,53 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	rep.Usage = usage
 	rep.UsageByTag = caller.usageTags()
 	return rep, proposals, nil
+}
+
+// quoteSpan locates the first occurrence of quote in the artifact using the
+// same normalization as verifyQuotes (line-number prefixes stripped,
+// whitespace collapsed, case-folded) and returns the 1-based line span the
+// match covers. The judge excerpt is anchored on this span: a seat-reported
+// span that misses its own quote must not hide the quoted text from the
+// judge, or every real quote would read as fabricated.
+func quoteSpan(artifact string, quote string) (from, to int, ok bool) {
+	q := normalizeToken(stripLinePrefixes(quote))
+	if q == "" {
+		return 0, 0, false
+	}
+	norm, lineOf := normArtifactWithLines(artifact)
+	idx := strings.Index(norm, q)
+	if idx < 0 || len(lineOf) < idx+len(q) {
+		return 0, 0, false
+	}
+	return lineOf[idx], lineOf[idx+len(q)-1], true
+}
+
+// normArtifactWithLines applies the verifyQuotes normalization to the whole
+// artifact while tracking the 1-based source line of every byte of the
+// normalized string. Unlike normalizeToken the ends are not trimmed, so byte
+// offsets stay stable for the line mapping.
+func normArtifactWithLines(artifact string) (string, []int) {
+	var b strings.Builder
+	lastSpace := false
+	lineOf := make([]int, 0, len(artifact))
+	line := 1
+	for _, r := range artifact {
+		if r == '\n' {
+			line++
+		}
+		if unicode.IsSpace(r) {
+			if !lastSpace {
+				b.WriteRune(' ')
+				lineOf = append(lineOf, line)
+				lastSpace = true
+			}
+			continue
+		}
+		lastSpace = false
+		b.WriteRune(unicode.ToLower(r))
+		lineOf = append(lineOf, line)
+	}
+	return b.String(), lineOf
 }
 
 // verifyQuotes downgrades findings whose quote does not appear inside the
