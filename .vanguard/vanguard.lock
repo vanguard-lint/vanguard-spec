@@ -161,9 +161,9 @@
       "content_hash": "sha256:d199e53d9b9619af43254a820963edc268ae9637fe6d1542605267ffbd8fc470"
     },
     "vanguard-engine": {
-      "anchor": "2815032d9d1d4dbc08b32c92e7879e3baf29b474",
-      "observed_at": "2026-12-07T13:38:23Z",
-      "scope_tree_hash": "sha256v2:7840c066309cc9d26e9ec2fe9fcf8ecd40bbb271f0b4104a0b9fb3ba76433c4f",
+      "anchor": "3a7fb82c7850e426b36f0789ffb87999a01f6682",
+      "observed_at": "2026-12-07T13:42:06Z",
+      "scope_tree_hash": "sha256v2:3a5ffbdbf49d4f4ece5126a4b2b73ca3f54abf15e3d27c97871feb338d8c00b2",
       "scope_file_count": 75,
       "content_hash": "sha256:f467b74dc4fa229007b6e07161cb2a02cdbc83c8bb1cd15aee51e8465a3694c5"
     }
