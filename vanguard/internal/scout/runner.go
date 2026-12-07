@@ -3,25 +3,12 @@ package scout
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
 
 	agentloop "github.com/vanguard-lint/vanguard/internal/agentloop"
 )
-
-// readFileMaybe returns (nil, nil) when the file does not exist.
-func readFileMaybe(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	return data, nil
-}
 
 // callerState is the shared accounting sink for a model caller and every
 // withTools clone: one lock per sink, never per clone. A shallow clone that

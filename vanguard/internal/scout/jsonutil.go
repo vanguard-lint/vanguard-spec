@@ -108,21 +108,3 @@ func normalizeToken(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// jaccard computes |A∩B| / |A∪B| over string sets; empty both → 1.0
-// (two empty plans agree), one empty → 0.0.
-func jaccard(a, b map[string]bool) float64 {
-	if len(a) == 0 && len(b) == 0 {
-		return 1
-	}
-	if len(a) == 0 || len(b) == 0 {
-		return 0
-	}
-	inter := 0
-	for k := range a {
-		if b[k] {
-			inter++
-		}
-	}
-	union := len(a) + len(b) - inter
-	return float64(inter) / float64(union)
-}
