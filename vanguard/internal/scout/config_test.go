@@ -45,7 +45,7 @@ func TestLoadConfigMergesUserWiringWithStorePolicy(t *testing.T) {
 			Name: "p", Kind: "openai-compat", BaseURL: "https://example.test/v1",
 			APIKeyEnv: "P_KEY", Models: []string{"m1"},
 		}},
-		SeatModels: map[string]ModelRef{"judge": {Provider: "p", Model: "m1"}},
+		SeatModels: map[string]ModelRefList{"judge": {{Provider: "p", Model: "m1"}}},
 	}
 	if err := user.SaveUser(); err != nil {
 		t.Fatalf("save user: %v", err)
@@ -161,7 +161,7 @@ func TestConfigValidateFailures(t *testing.T) {
 		func(c *Config) { c.Providers[0].BaseURL = "" },
 		func(c *Config) { c.Providers[0].APIKeyEnv = "" },
 		func(c *Config) { c.Providers[0].Models = nil },
-		func(c *Config) { c.SeatModels = map[string]ModelRef{"nonexistent_seat": {Provider: "p", Model: "m1"}} },
+		func(c *Config) { c.SeatModels = map[string]ModelRefList{"nonexistent_seat": {{Provider: "p", Model: "m1"}}} },
 	}
 	for i, mutate := range cases {
 		cfg := scoutTestConfig("https://example.test")
