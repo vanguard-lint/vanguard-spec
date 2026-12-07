@@ -75,7 +75,24 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	ws := &workspaceTools{root: root, lint: lint, refs: refs, artifact: clean, proposals: proposals}
 
 	roster := CouncilSeats
-	rep.SeatsTotal = len(roster)
+	// Staffing: each seat role runs one instance per configured model ref
+	// (default: the primary as the single instance). SeatsTotal counts
+	// staffing instances; the design "Seat staffing" section is normative.
+	staffing := make([][]ModelRef, len(roster))
+	total := 0
+	for i, seat := range roster {
+		refs, rerr := cfg.RefsFor(seat)
+		if rerr != nil {
+			caller.recordError("seat %s: resolve staffing: %v", seat, rerr)
+			continue
+		}
+		staffing[i] = refs
+		total += len(refs)
+		if len(refs) > 1 {
+			rep.Staffing = append(rep.Staffing, SeatStaffing{Seat: string(seat), Instances: len(refs)})
+		}
+	}
+	rep.SeatsTotal = total
 	// External rule files (OCR model): a store may override any seat lens
 	// and the judge lens via scout/rules/<name>.md. Missing files keep the
 	// built-in lens; a broken file fails loud before any model call.
@@ -97,31 +114,33 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	responded := 0
-	for _, seat := range roster {
-		wg.Add(1)
-		go func(seat SeatName) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			reg, terr := buildSeatTools(ws, seat)
-			if terr != nil {
-				caller.recordError("seat %s: build tools: %v", seat, terr)
-				return
-			}
-			c := caller.withTools(reg)
-			found, warns, serr := runSeat(ctx, c, seat, lenses[string(seat)], clean, lint, refs, lineCount)
-			for _, w := range warns {
-				caller.recordError("%s", w)
-			}
-			if serr != nil {
-				caller.recordError("%v", serr)
-				return
-			}
-			mu.Lock()
-			responded++
-			all = append(all, found...)
-			mu.Unlock()
-		}(seat)
+	for i, seat := range roster {
+		for _, ref := range staffing[i] {
+			wg.Add(1)
+			go func(seat SeatName, ref ModelRef) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				reg, terr := buildSeatTools(ws, seat)
+				if terr != nil {
+					caller.recordError("seat %s: build tools: %v", seat, terr)
+					return
+				}
+				c := caller.withTools(reg)
+				found, warns, serr := runSeat(ctx, c, seat, ref, lenses[string(seat)], clean, lint, refs, lineCount)
+				for _, w := range warns {
+					caller.recordError("%s", w)
+				}
+				if serr != nil {
+					caller.recordError("%v", serr)
+					return
+				}
+				mu.Lock()
+				responded++
+				all = append(all, found...)
+				mu.Unlock()
+			}(seat, ref)
+		}
 	}
 	wg.Wait()
 	rep.SeatsResponded = responded
