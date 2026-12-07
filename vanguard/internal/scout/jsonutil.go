@@ -107,4 +107,3 @@ func normalizeToken(s string) string {
 	}
 	return strings.TrimSpace(b.String())
 }
-
