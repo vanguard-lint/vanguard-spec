@@ -132,6 +132,13 @@
       "scope_file_count": 2,
       "content_hash": "sha256:427a3106063f2054c6dfc2c0bfaa315471f2f4fe793813c4301d33ef91c5d90e"
     },
+    "scout": {
+      "anchor": "52a0cbeac8831bcfac6b87b4d9252da8d6247ea8",
+      "observed_at": "2026-12-07T13:31:05Z",
+      "scope_tree_hash": "sha256v2:2df75982da0f9237f13db8ecafbfe149273ac09f382beecabd92ab1722224dce",
+      "scope_file_count": 21,
+      "content_hash": "sha256:8e5af08d011d8dbcda544cd57058d2fe762bdbd3538e6d4e017b466129b753ea"
+    },
     "security": {
       "anchor": "79496bcbbe2ae2c68cab14554a80a25837ff94a8",
       "observed_at": "2026-11-04T05:35:02Z",
@@ -154,10 +161,10 @@
       "content_hash": "sha256:d199e53d9b9619af43254a820963edc268ae9637fe6d1542605267ffbd8fc470"
     },
     "vanguard-engine": {
-      "anchor": "59a826725edfa2aa3f8e3c8fc3c4111beac1b895",
-      "observed_at": "2026-11-28T14:42:57Z",
-      "scope_tree_hash": "sha256v2:332e166e26bbd3e352589a20422054548b30b8d5ab146bcad3caaa9342023e07",
-      "scope_file_count": 37,
+      "anchor": "52a0cbeac8831bcfac6b87b4d9252da8d6247ea8",
+      "observed_at": "2026-12-07T13:31:06Z",
+      "scope_tree_hash": "sha256v2:a7e0dbd62107f357b7a1a72b8b2eda4484b1fe61e840cd6a3366836bd2022531",
+      "scope_file_count": 75,
       "content_hash": "sha256:f467b74dc4fa229007b6e07161cb2a02cdbc83c8bb1cd15aee51e8465a3694c5"
     }
   }
