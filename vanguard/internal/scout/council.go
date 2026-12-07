@@ -1,0 +1,216 @@
+package scout
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// clusterFindings is the chairman (code, not a model): findings of the same
+// error kind with overlapping spans merge into one cluster (design §6).
+// Severity escalates to the strongest member rank; the quote and rationale
+// shown for the cluster come from its strongest-evidenced member.
+func clusterFindings(findings []Finding) []Cluster {
+	sorted := make([]Finding, len(findings))
+	copy(sorted, findings)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Kind != sorted[j].Kind {
+			return sorted[i].Kind < sorted[j].Kind
+		}
+		return sorted[i].Span.FromLine < sorted[j].Span.FromLine
+	})
+	var clusters []Cluster
+	for _, f := range sorted {
+		merged := false
+		for ci := range clusters {
+			c := &clusters[ci]
+			if c.Kind == f.Kind && c.Span.Overlaps(f.Span) {
+				c.Members = append(c.Members, f.ID)
+				if !containsSeat(c.Seats, f.Seat) {
+					c.Seats = append(c.Seats, f.Seat)
+				}
+				if severityRank[f.Severity] > severityRank[c.Severity] {
+					c.Severity = f.Severity
+				}
+				if f.Evidence.Rank() > c.Evidence.Rank() {
+					c.Evidence = f.Evidence
+					c.Quote = f.Quote
+					c.Rationale = f.Rationale
+				}
+				if f.Span.FromLine < c.Span.FromLine {
+					c.Span.FromLine = f.Span.FromLine
+				}
+				if f.Span.ToLine > c.Span.ToLine {
+					c.Span.ToLine = f.Span.ToLine
+				}
+				if f.Fix != nil {
+					c.Fixes = append(c.Fixes, *f.Fix)
+				}
+				merged = true
+				break
+			}
+		}
+		if !merged {
+			nc := Cluster{
+				Kind:      f.Kind,
+				Severity:  f.Severity,
+				Evidence:  f.Evidence,
+				Span:      f.Span,
+				Members:   []string{f.ID},
+				Seats:     []string{f.Seat},
+				Quote:     f.Quote,
+				Rationale: f.Rationale,
+			}
+			if f.Fix != nil {
+				nc.Fixes = []FixProposal{*f.Fix}
+			}
+			clusters = append(clusters, nc)
+		}
+	}
+	for i := range clusters {
+		clusters[i].ID = fmt.Sprintf("C%02d", i+1)
+	}
+	return clusters
+}
+
+func containsSeat(seats []string, s string) bool {
+	for _, x := range seats {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// closeVerdicts applies the chairman verdict table (design §6):
+//   - mechanical evidence (code gates only, by construction) always confirms;
+//   - two or more distinct seats agreeing on a MAJOR cluster → parallel judge
+//     calls decide;
+//   - non-MAJOR agreements and single soft seats stay UNVERIFIED_SUSPICION —
+//     spending judge calls on severities that cannot drive the exit code
+//     would only add latency and model noise.
+//
+// The debate round from the source design is deferred (design §9).
+func (c *modelCaller) closeVerdicts(ctx context.Context, artifact string, clusters []Cluster, findings []Finding) {
+	byID := make(map[string]Finding, len(findings))
+	for _, f := range findings {
+		byID[f.ID] = f
+	}
+	var targets []*Cluster
+	for i := range clusters {
+		cl := &clusters[i]
+		switch {
+		case cl.Evidence.Rank() >= EvidenceMechanical.Rank():
+			cl.Verdict = VerdictConfirmed
+			cl.ClosingRule = "mechanical evidence (code gate)"
+		case len(cl.Seats) >= 2 && cl.Severity == SeverityMajor:
+			targets = append(targets, cl)
+		case len(cl.Seats) >= 2:
+			cl.Verdict = VerdictUnverifiedSuspicion
+			cl.ClosingRule = "2+ seats agree but severity is non-MAJOR; judge skipped"
+		default:
+			cl.Verdict = VerdictUnverifiedSuspicion
+			cl.ClosingRule = "single seat, no mechanical evidence"
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, cl := range targets {
+		wg.Add(1)
+		go func(cl *Cluster) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			verdict, rule := c.judgeCluster(ctx, artifact, *cl, byID)
+			cl.Verdict = Verdict(verdict)
+			cl.ClosingRule = rule
+		}(cl)
+	}
+	wg.Wait()
+}
+
+// judgeCluster runs the anonymous judge; any failure to obtain a verdict
+// degrades to UNVERIFIED_SUSPICION rather than fabricating confirmation.
+func (c *modelCaller) judgeCluster(ctx context.Context, artifact string, cl Cluster, byID map[string]Finding) (string, string) {
+	ref, err := c.cfg.JudgeRef()
+	if err != nil {
+		return string(VerdictUnverifiedSuspicion), "judge unavailable: " + err.Error()
+	}
+	claim := buildClaim(artifact, cl, byID)
+	answer, err := c.ask(ctx, ref, judgePrompt(c.cfg.Language, c.judgeLens), claim, "judge")
+	if err != nil {
+		return string(VerdictUnverifiedSuspicion), "judge call failed: " + err.Error()
+	}
+	raw, err := extractJSON(answer)
+	if err != nil {
+		return string(VerdictUnverifiedSuspicion), "judge answer unparseable"
+	}
+	var verdict struct {
+		Verdict   string `json:"verdict"`
+		Rationale string `json:"rationale"`
+	}
+	if err := decodeLenient(raw, &verdict); err != nil {
+		return string(VerdictUnverifiedSuspicion), "judge answer unparseable"
+	}
+	switch strings.ToUpper(strings.TrimSpace(verdict.Verdict)) {
+	case "CONFIRMED":
+		return string(VerdictConfirmed), "anonymous judge: " + verdict.Rationale
+	case "REJECTED":
+		return string(VerdictRejected), "anonymous judge: " + verdict.Rationale
+	default:
+		return string(VerdictUnverifiedSuspicion), "judge gave no clear verdict"
+	}
+}
+
+// buildClaim renders the anonymous judge input: artifact excerpt around the
+// cluster span plus the full member claims (quotes, rationales, failure
+// scenarios) so the judge can check every quote against the excerpt. Seat
+// names are withheld.
+func buildClaim(artifact string, cl Cluster, byID map[string]Finding) string {
+	lines := strings.Split(artifact, "\n")
+	from := cl.Span.FromLine - 3
+	if from < 1 {
+		from = 1
+	}
+	to := cl.Span.ToLine + 3
+	if to > len(lines) {
+		to = len(lines)
+	}
+	var b strings.Builder
+	b.WriteString("ARTIFACT EXCERPT:\n")
+	for i := from; i <= to; i++ {
+		fmt.Fprintf(&b, "%4d | %s\n", i, lines[i-1])
+	}
+	b.WriteString("\nCLAIM (merged, anonymous):\n")
+	fmt.Fprintf(&b, "kind=%s severity=%s evidence=%s lines=%d-%d\n", cl.Kind, cl.Severity, cl.Evidence, cl.Span.FromLine, cl.Span.ToLine)
+	for _, id := range cl.Members {
+		f, ok := byID[id]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(&b, "- lines %d-%d evidence=%s\n  quote: %q\n", f.Span.FromLine, f.Span.ToLine, f.Evidence, f.Quote)
+		if f.Rationale != "" {
+			fmt.Fprintf(&b, "  rationale: %s\n", f.Rationale)
+		}
+		if f.FailureScenario != "" {
+			fmt.Fprintf(&b, "  failure_scenario: %s\n", f.FailureScenario)
+		}
+	}
+	return b.String()
+}
+
+// openMajorCount counts CONFIRMED MAJOR clusters — the exit-code driver.
+func openMajorCount(clusters []Cluster) int {
+	n := 0
+	for _, c := range clusters {
+		if c.Verdict == VerdictConfirmed && c.Severity == SeverityMajor {
+			n++
+		}
+	}
+	return n
+}

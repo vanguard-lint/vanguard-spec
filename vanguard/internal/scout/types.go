@@ -1,0 +1,241 @@
+// Package scout implements the `vanguard scout` council reviewer for
+// prompts, skills, and specs. Normative design: .vanguard/docs/design/scout.md.
+//
+// Scout never edits artifacts: it reports findings, clusters them with a
+// code chairman, and produces fix proposals with preview diffs only.
+package scout
+
+import "fmt"
+
+// Severity is the importance of a finding.
+type Severity string
+
+const (
+	SeverityMajor Severity = "MAJOR"
+	SeverityMinor Severity = "MINOR"
+	SeverityInfo  Severity = "INFO"
+)
+
+// ErrorKind is the fixed finding taxonomy (design §6).
+type ErrorKind string
+
+const (
+	KindAmbiguous         ErrorKind = "AMBIGUOUS"
+	KindContradiction     ErrorKind = "CONTRADICTION"
+	KindMissingConstraint ErrorKind = "MISSING_CONSTRAINT"
+	KindBloat             ErrorKind = "BLOAT"
+	KindPhantomRef        ErrorKind = "PHANTOM_REF"
+	KindUntestable        ErrorKind = "UNTESTABLE"
+	KindLoophole          ErrorKind = "LOOPHOLE"
+	KindUnaskedGap        ErrorKind = "UNASKED_GAP"
+)
+
+// AllKinds is the closed taxonomy; anything else is a schema violation.
+var AllKinds = map[ErrorKind]bool{
+	KindAmbiguous: true, KindContradiction: true, KindMissingConstraint: true,
+	KindBloat: true, KindPhantomRef: true, KindUntestable: true,
+	KindLoophole: true, KindUnaskedGap: true,
+}
+
+// EvidenceLevel is the evidence ladder: reproduced > mechanical > source >
+// quoted > opinion (design §6). Opinion alone confirms nothing.
+type EvidenceLevel string
+
+const (
+	EvidenceReproduced EvidenceLevel = "reproduced"
+	EvidenceMechanical EvidenceLevel = "mechanical"
+	EvidenceSource     EvidenceLevel = "source"
+	EvidenceQuoted     EvidenceLevel = "quoted"
+	EvidenceOpinion    EvidenceLevel = "opinion"
+)
+
+var evidenceRank = map[EvidenceLevel]int{
+	EvidenceReproduced: 5, EvidenceMechanical: 4, EvidenceSource: 3,
+	EvidenceQuoted: 2, EvidenceOpinion: 1,
+}
+
+// Rank returns the ladder position; unknown levels rank lowest.
+func (e EvidenceLevel) Rank() int { return evidenceRank[e] }
+
+// Verdict is the chairman's closing decision for a cluster.
+type Verdict string
+
+const (
+	VerdictConfirmed           Verdict = "CONFIRMED"
+	VerdictRejected            Verdict = "REJECTED"
+	VerdictUnverifiedSuspicion Verdict = "UNVERIFIED_SUSPICION"
+)
+
+// ArtifactKind is the artifact type declared in frontmatter or flags.
+type ArtifactKind string
+
+const (
+	KindPrompt ArtifactKind = "prompt"
+	KindSkill  ArtifactKind = "skill"
+	KindSpec   ArtifactKind = "spec"
+)
+
+// LineSpan is a 1-based inclusive line range in the artifact.
+type LineSpan struct {
+	FromLine int `json:"from_line"`
+	ToLine   int `json:"to_line"`
+}
+
+// Overlaps reports whether two spans share at least one line.
+func (s LineSpan) Overlaps(o LineSpan) bool {
+	return s.FromLine <= o.ToLine && o.FromLine <= s.ToLine
+}
+
+// FixProposal is a span replacement with a preview; scout never applies it.
+type FixProposal struct {
+	Span        LineSpan `json:"span"`
+	Replacement string   `json:"replacement"`
+	Rationale   string   `json:"rationale"`
+	PreviewDiff string   `json:"preview_diff,omitempty"`
+	Seat        string   `json:"seat,omitempty"`
+}
+
+// Finding is one seat (or mechanical gate) observation in English schema.
+type Finding struct {
+	ID              string        `json:"id"`
+	Seat            string        `json:"seat"`
+	Kind            ErrorKind     `json:"kind"`
+	Severity        Severity      `json:"severity"`
+	Evidence        EvidenceLevel `json:"evidence"`
+	Span            LineSpan      `json:"span"`
+	Quote           string        `json:"quote,omitempty"`
+	Rationale       string        `json:"rationale,omitempty"`
+	FailureScenario string        `json:"failure_scenario,omitempty"`
+	Fix             *FixProposal  `json:"fix,omitempty"`
+}
+
+// Cluster is the chairman's grouping of related findings with a verdict.
+type Cluster struct {
+	ID          string        `json:"id"`
+	Kind        ErrorKind     `json:"kind"`
+	Severity    Severity      `json:"severity"`
+	Verdict     Verdict       `json:"verdict"`
+	Evidence    EvidenceLevel `json:"evidence"`
+	Span        LineSpan      `json:"span"`
+	Members     []string      `json:"members"`
+	Seats       []string      `json:"seats"`
+	ClosingRule string        `json:"closing_rule"`
+	Quote       string        `json:"quote,omitempty"`
+	Rationale   string        `json:"rationale,omitempty"`
+	Fixes       []FixProposal `json:"fixes,omitempty"`
+}
+
+// LintHit is one tier-0 gate result (design §3).
+type LintHit struct {
+	Gate     string   `json:"gate"`
+	Line     int      `json:"line,omitempty"`
+	Rule     string   `json:"rule"`
+	Severity Severity `json:"severity"`
+	Detail   string   `json:"detail,omitempty"`
+}
+
+// RefReport is the reference-check output (design §4).
+type RefReport struct {
+	Refs       []Ref `json:"refs"`
+	Unresolved []Ref `json:"unresolved"`
+}
+
+// Ref is one extracted reference from the artifact.
+type Ref struct {
+	Type   string `json:"type"` // path | tool | model
+	Value  string `json:"value"`
+	Line   int    `json:"line,omitempty"`
+	Reason string `json:"reason,omitempty"` // why unresolved
+}
+
+// ProbeReport summarizes divergence across probe runs (design §5).
+type ProbeReport struct {
+	Runs           int                `json:"runs"`
+	Inputs         []string           `json:"inputs"`
+	Models         []string           `json:"models"`
+	Divergence     map[string]float64 `json:"divergence"` // input name -> score
+	OverThreshold  []string           `json:"over_threshold"`
+	MaxDivergence  float64            `json:"max_divergence"`
+	UnparsedPlans  int                `json:"unparsed_plans"`
+	ConcreteInputs bool               `json:"concrete_inputs,omitempty"`
+}
+
+// RunReport is the full structured output of one scout review.
+type RunReport struct {
+	Artifact       string                `json:"artifact"`
+	Kind           ArtifactKind          `json:"kind"`
+	Criticality    string                `json:"criticality"`
+	Tier           int                   `json:"tier"`
+	Lint           []LintHit             `json:"lint,omitempty"`
+	Refs           *RefReport            `json:"refs,omitempty"`
+	Probe          *ProbeReport          `json:"probe,omitempty"`
+	ProbeSkipped   bool                  `json:"probe_skipped,omitempty"`
+	Findings       []Finding             `json:"findings,omitempty"`
+	Clusters       []Cluster             `json:"clusters,omitempty"`
+	OpenMajor      int                   `json:"open_major"`
+	SeatsTotal     int                   `json:"seats_total"`
+	SeatsResponded int                   `json:"seats_responded"`
+	Errors         []string              `json:"errors,omitempty"`
+	Usage          UsageTotals           `json:"usage"`
+	UsageByTag     map[string]UsageEntry `json:"usage_by_tag,omitempty"`
+	// Rules maps seat/judge -> the external rule file (store-relative) whose
+	// lens replaced the built-in one; absent when every lens is built-in.
+	Rules map[string]string `json:"rules,omitempty"`
+	// ExecutionFailed marks provider-level failure (no seat responded, or
+	// every probe run failed): exit 4, never a silent "clean".
+	ExecutionFailed bool `json:"execution_failed,omitempty"`
+}
+
+// UsageEntry is per-tag (seat / probe / judge) model call accounting.
+type UsageEntry struct {
+	Calls        int64 `json:"calls"`
+	InputTokens  int64 `json:"input_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
+}
+
+// UsageTotals accumulates model call accounting. Mutation happens only under
+// modelCaller's usage lock; the struct itself carries none.
+type UsageTotals struct {
+	Calls        int64 `json:"calls"`
+	InputTokens  int64 `json:"input_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
+}
+
+// Add accumulates one call's usage.
+func (u *UsageTotals) Add(in, out int64) {
+	u.Calls++
+	u.InputTokens += in
+	u.OutputTokens += out
+}
+
+// severityRank orders severities for cluster escalation.
+var severityRank = map[Severity]int{SeverityInfo: 1, SeverityMinor: 2, SeverityMajor: 3}
+
+// validateFinding enforces the closed schema; out-of-range lines are clamped
+// by the caller against the artifact. Returns an error for unfixable values.
+func validateFinding(f *Finding, lineCount int) error {
+	if !AllKinds[f.Kind] {
+		return fmt.Errorf("unknown kind %q", f.Kind)
+	}
+	switch f.Severity {
+	case SeverityMajor, SeverityMinor, SeverityInfo:
+	default:
+		return fmt.Errorf("unknown severity %q", f.Severity)
+	}
+	if evidenceRank[f.Evidence] == 0 {
+		return fmt.Errorf("unknown evidence %q", f.Evidence)
+	}
+	if f.Span.FromLine < 1 {
+		f.Span.FromLine = 1
+	}
+	if f.Span.ToLine < f.Span.FromLine {
+		f.Span.ToLine = f.Span.FromLine
+	}
+	if f.Span.FromLine > lineCount {
+		return fmt.Errorf("span start %d beyond artifact (%d lines)", f.Span.FromLine, lineCount)
+	}
+	if f.Span.ToLine > lineCount {
+		f.Span.ToLine = lineCount
+	}
+	return nil
+}

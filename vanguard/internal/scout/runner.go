@@ -1,0 +1,262 @@
+package scout
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	agentloop "github.com/vanguard-lint/vanguard/internal/agentloop"
+)
+
+// readFileMaybe returns (nil, nil) when the file does not exist.
+func readFileMaybe(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return data, nil
+}
+
+// callerState is the shared accounting sink for a model caller and every
+// withTools clone: one lock per sink, never per clone. A shallow clone that
+// copied the mutexes would race on the shared usage totals and error slice.
+type callerState struct {
+	usage      *UsageTotals
+	usageByTag map[string]UsageEntry
+	errs       *[]string
+	mu         sync.Mutex // guards usage, usageByTag, errs, callSeq
+	callSeq    int
+}
+
+// modelCaller executes single-shot model calls through the agentloop engine:
+// fresh in-memory session per call, one turn, optional read-only tools.
+type modelCaller struct {
+	cfg   *Config
+	tools *agentloop.ToolRegistry
+	st    *callerState
+	// judgeLens is the chairman's lens from an external rule file ("" =
+	// built-in); set once in Review before any call.
+	judgeLens string
+}
+
+// newModelCaller wires the shared OpenAI-compatible streamer lazily per call
+// (provider/base URL may differ per model ref, so streaming is built per ref).
+func newModelCaller(cfg *Config, tools *agentloop.ToolRegistry, usage *UsageTotals, errs *[]string) *modelCaller {
+	return &modelCaller{cfg: cfg, tools: tools, st: &callerState{usage: usage, errs: errs}}
+}
+
+// withTools returns a shallow clone that offers a different tool registry
+// (per-seat registries keep propose_fix attributed to the proposing seat)
+// while sharing config and the single accounting sink.
+func (c *modelCaller) withTools(tools *agentloop.ToolRegistry) *modelCaller {
+	return &modelCaller{cfg: c.cfg, tools: tools, st: c.st, judgeLens: c.judgeLens}
+}
+
+// addUsage accounts one call under the sink lock, per tag (seat/probe/judge).
+func (c *modelCaller) addUsage(tag string, in, out int64) {
+	c.st.mu.Lock()
+	defer c.st.mu.Unlock()
+	c.st.usage.Add(in, out)
+	if c.st.usageByTag == nil {
+		c.st.usageByTag = map[string]UsageEntry{}
+	}
+	e := c.st.usageByTag[tag]
+	e.Calls++
+	e.InputTokens += in
+	e.OutputTokens += out
+	c.st.usageByTag[tag] = e
+}
+
+// usageTags snapshots the per-tag accounting for the report.
+func (c *modelCaller) usageTags() map[string]UsageEntry {
+	c.st.mu.Lock()
+	defer c.st.mu.Unlock()
+	out := make(map[string]UsageEntry, len(c.st.usageByTag))
+	for k, v := range c.st.usageByTag {
+		out[k] = v
+	}
+	return out
+}
+
+// recordError appends a non-fatal execution error for the report.
+func (c *modelCaller) recordError(format string, args ...any) {
+	c.st.mu.Lock()
+	defer c.st.mu.Unlock()
+	*c.st.errs = append(*c.st.errs, fmt.Sprintf(format, args...))
+}
+
+// ask performs one single-shot call: system + user prompt → answer text.
+// Tools are only offered when the caller carries a registry. One retry on
+// any failure (empty answer, provider 5xx, rate limit) absorbs provider
+// flakes; context cancellation is never retried (design §12.1).
+func (c *modelCaller) ask(ctx context.Context, ref ModelRef, system, user string, sessionTag string) (string, error) {
+	if err := c.cfg.Validate(); err != nil {
+		return "", fmt.Errorf("scout config invalid: %w", err)
+	}
+	prov, err := c.cfg.Provider(ref.Provider)
+	if err != nil {
+		return "", err
+	}
+	key, err := prov.APIKey()
+	if err != nil {
+		return "", err
+	}
+
+	c.st.mu.Lock()
+	c.st.callSeq++
+	seq := c.st.callSeq
+	c.st.mu.Unlock()
+
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		sessionID := fmt.Sprintf("scout-%s-%d", sessionTag, seq)
+		if attempt > 0 {
+			sessionID += "-retry"
+		}
+		answer, err := c.oneTurn(ctx, ref, prov, key, system, user, sessionID, sessionTag)
+		if err == nil {
+			return answer, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return "", err
+		}
+		if attempt == 0 {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+	}
+	return "", lastErr
+}
+
+// emptyAnswerErr marks the retryable "model returned nothing" failure.
+type emptyAnswerErr struct{ ref string }
+
+func (e *emptyAnswerErr) Error() string {
+	return fmt.Sprintf("model call %s returned an empty answer", e.ref)
+}
+
+// oneTurn executes exactly one RunTurn against the provider and returns the
+// answer text; usage is accounted even on failure paths that received tokens.
+func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderConfig, key, system, user, sessionID, tag string) (string, error) {
+	stream := agentloop.NewOpenAICompatStreamer(prov.BaseURL, key, ref.Model)
+	store := agentloop.NewMemorySessionStore()
+
+	cfg := agentloop.DefaultAgentConfig()
+	cfg.Model = ref.Model
+	cfg.Provider = prov.Name
+	// Scout runs its own single retry around each call (ask); the engine's
+	// 7-attempt exponential waterfall would turn one provider failure into
+	// ~50s of hidden waiting.
+	cfg.Retry.MaxRetries = 0
+	cfg.Retry.InitialDelay = 1 * time.Millisecond
+	cfg.Retry.MaxDelay = 1 * time.Millisecond
+	// Reasoning models spend output budget before the JSON answer; 4096
+	// truncates mid-JSON (GLM-5.3-Flash via 9Router) and 8192 consumes the
+	// whole budget on thinking alone (MiniMax-M3), returning an empty
+	// content with ~8k reasoning tokens spent.
+	cfg.MaxTokens = 16384
+	if c.tools != nil {
+		// Tool-using calls need room for tool rounds before the final answer;
+		// MaxSteps=1 would end the turn on the first tool call (empty answer).
+		cfg.Tools = c.tools
+		cfg.MaxSteps = 4
+		cfg.MaxToolSteps = 3
+	} else {
+		cfg.MaxSteps = 1
+	}
+
+	agent := agentloop.NewReactLoopAgent(cfg, stream, store)
+	result, err := agent.RunTurn(ctx, agentloop.TurnInput{
+		SessionID:    sessionID,
+		SystemPrompt: system,
+		Prompt:       user,
+	})
+	if err != nil {
+		return "", fmt.Errorf("model call %s: %w", ref.String(), err)
+	}
+	if result != nil {
+		c.addUsage(tag, int64(result.Usage.InputTokens), int64(result.Usage.OutputTokens))
+	} else {
+		return "", fmt.Errorf("model call %s returned no result", ref.String())
+	}
+	answer := strings.TrimSpace(result.Answer)
+	if answer == "" {
+		return "", &emptyAnswerErr{ref: ref.String()}
+	}
+	return answer, nil
+}
+
+// runSeat invokes one seat and parses its findings JSON. Parse or schema
+// failures are recorded and the seat's vote is discarded (fail-closed).
+func runSeat(ctx context.Context, caller *modelCaller, seat SeatName, lens, artifact string,
+	lint *LintResult, refs *RefReport, probe *ProbeReport, lineCount int) ([]Finding, []string, error) {
+
+	ref, err := caller.cfg.RefFor(seat)
+	if err != nil {
+		return nil, nil, err
+	}
+	system := seatPrompt(seat, caller.cfg.Language, lens)
+	user := seatUserPrompt(artifact, lint, refs, probe)
+	answer, err := caller.ask(ctx, ref, system, user, string(seat))
+	if err != nil {
+		return nil, nil, err
+	}
+	findings, warnings, err := parseFindings(answer, string(seat), lineCount)
+	if err != nil {
+		return nil, warnings, err
+	}
+	return findings, warnings, nil
+}
+
+// parseFindings decodes and validates a seat answer. Individual invalid
+// findings are skipped and reported as warnings; a fully unparseable answer
+// is an error (the seat's vote is discarded upstream).
+func parseFindings(answer, seat string, lineCount int) ([]Finding, []string, error) {
+	raw, err := extractJSON(answer)
+	if err != nil {
+		return nil, nil, fmt.Errorf("seat %s: %w", seat, err)
+	}
+	var parsed struct {
+		Findings []Finding `json:"findings"`
+	}
+	if err := decodeLenient(raw, &parsed); err != nil {
+		return nil, nil, fmt.Errorf("seat %s: %w", seat, err)
+	}
+	var out []Finding
+	var warnings []string
+	for i, f := range parsed.Findings {
+		f.Seat = seat
+		// Seats may claim at most quoted evidence: mechanical and reproduced
+		// are reserved for code gates (lint, refs, probe). A seat writing
+		// "mechanical" is claiming the chairman's authority — cap it
+		// (design §13.3; a seat cannot auto-confirm itself).
+		if f.Evidence.Rank() > EvidenceQuoted.Rank() {
+			f.Evidence = EvidenceQuoted
+		}
+		if err := validateFinding(&f, lineCount); err != nil {
+			warnings = append(warnings, fmt.Sprintf("seat %s finding %d dropped: %v", seat, i, err))
+			continue
+		}
+		// §13.4: a MAJOR finding needs a quote and a concrete failure
+		// scenario; without them it is at most MINOR — enforced here, not
+		// only in the prompt.
+		if f.Severity == SeverityMajor && (strings.TrimSpace(f.Quote) == "" || strings.TrimSpace(f.FailureScenario) == "") {
+			f.Severity = SeverityMinor
+			warnings = append(warnings, fmt.Sprintf(
+				"seat %s finding %d downgraded to MINOR: MAJOR requires a quote and a failure_scenario", seat, i))
+		}
+		f.ID = ""
+		out = append(out, f)
+	}
+	return out, warnings, nil
+}

@@ -24,7 +24,7 @@ func main() {
 		Short:   "specification staleness guard: docs that fail loud when the code they describe moves",
 		Version: version,
 	}
-	root.AddCommand(initCmd(), checkCmd(), observeCmd())
+	root.AddCommand(initCmd(), checkCmd(), observeCmd(), scoutCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
