@@ -87,6 +87,13 @@ type FixProposal struct {
 }
 
 // Finding is one seat (or mechanical gate) observation in English schema.
+// SeatStaffing records seats staffed with more than one model ref (the
+// staffing that widened the council beyond one instance per role).
+type SeatStaffing struct {
+	Seat      string `json:"seat"`
+	Instances int    `json:"instances"`
+}
+
 type Finding struct {
 	ID              string        `json:"id"`
 	Seat            string        `json:"seat"`
@@ -149,6 +156,7 @@ type RunReport struct {
 	OpenMajor      int                   `json:"open_major"`
 	SeatsTotal     int                   `json:"seats_total"`
 	SeatsResponded int                   `json:"seats_responded"`
+	Staffing       []SeatStaffing        `json:"staffing,omitempty"`
 	Errors         []string              `json:"errors,omitempty"`
 	Usage          UsageTotals           `json:"usage"`
 	UsageByTag     map[string]UsageEntry `json:"usage_by_tag,omitempty"`

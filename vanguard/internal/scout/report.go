@@ -25,6 +25,13 @@ func RenderText(rep *RunReport, proposals []FixProposal) string {
 		}
 	}
 	fmt.Fprintf(&b, "\nseats responded: %d/%d\n", rep.SeatsResponded, rep.SeatsTotal)
+	if len(rep.Staffing) > 0 {
+		parts := make([]string, 0, len(rep.Staffing))
+		for _, st := range rep.Staffing {
+			parts = append(parts, fmt.Sprintf("%s x%d", st.Seat, st.Instances))
+		}
+		fmt.Fprintf(&b, "staffing: %s\n", strings.Join(parts, ", "))
+	}
 	if len(rep.Rules) > 0 {
 		names := make([]string, 0, len(rep.Rules))
 		for name := range rep.Rules {
