@@ -249,8 +249,25 @@ and a MAJOR claim must not die unverified for lack of company. Every cluster
 records who found it, the evidence, and the closing rule — traceable end to
 end.
 
-**Seat participation is reported** (`seats responded: X/Y`). A council where
-no seat voted is an execution failure (exit 4), never a silent "clean".
+**Seat participation is reported** (`seats responded: X/Y`, counted over
+staffing instances — see Seat staffing below). A council where no seat voted
+is an execution failure (exit 4), never a silent "clean".
+
+### Seat staffing
+
+A seat is a role, not a single call: `seat_models` may staff a seat with one
+or more model refs — a single mapping (the common one-model case) or a list
+— and the council then runs one independent instance per ref with the
+seat's lens. Same-seat staff must differ: duplicate refs inside one seat
+are a config error, because two identical models re-reading the same
+checklist add cost without adding an independent view. Sharing one model
+across seats stays allowed. Participation counts staffing instances
+(`seats responded: X/Y` counts every instance across the seven roles, so a
+council with cutter staffed twice reports Y=8); a seat whose every instance
+failed still counts as not responded, and the fail-closed rule above is
+unchanged. The judge remains one anonymous seat. Every instance votes and
+clusters exactly as before — staffing widens the recall net without
+changing any verdict rule.
 
 ### Tools for seats (read-only)
 
