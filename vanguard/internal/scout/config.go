@@ -31,6 +31,36 @@ type ModelRef struct {
 // String renders "provider/model".
 func (m ModelRef) String() string { return m.Provider + "/" + m.Model }
 
+// ModelRefList is the staffing of one seat: one or more model refs. YAML
+// accepts either a single mapping (the common one-model case) or a list;
+// it renders back as a single mapping when there is exactly one ref, so
+// existing files keep their shape.
+type ModelRefList []ModelRef
+
+func (l *ModelRefList) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.SequenceNode {
+		var refs []ModelRef
+		if err := value.Decode(&refs); err != nil {
+			return err
+		}
+		*l = refs
+		return nil
+	}
+	var ref ModelRef
+	if err := value.Decode(&ref); err != nil {
+		return err
+	}
+	*l = ModelRefList{ref}
+	return nil
+}
+
+func (l ModelRefList) MarshalYAML() (interface{}, error) {
+	if len(l) == 1 {
+		return l[0], nil
+	}
+	return []ModelRef(l), nil
+}
+
 // SeatName is one council role; seats and their defaults live here.
 type SeatName string
 
@@ -55,7 +85,7 @@ type Config struct {
 	Language      string              `yaml:"language"`       // prose language, default "en"
 	WorkspaceRoot string              `yaml:"workspace_root"` // default: repo root containing .vanguard
 	Providers     []ProviderConfig    `yaml:"providers"`
-	SeatModels    map[string]ModelRef `yaml:"seat_models"` // seat name -> model (default: first provider model)
+	SeatModels    map[string]ModelRefList `yaml:"seat_models"` // seat name -> staffing (default: first provider model)
 	JudgeModel    ModelRef            `yaml:"judge_model"`
 }
 
@@ -107,7 +137,7 @@ type userYAML struct {
 	Language      string              `yaml:"language,omitempty"`
 	WorkspaceRoot string              `yaml:"workspace_root,omitempty"`
 	Providers     []ProviderConfig    `yaml:"providers,omitempty"`
-	SeatModels    map[string]ModelRef `yaml:"seat_models,omitempty"`
+	SeatModels    map[string]ModelRefList `yaml:"seat_models,omitempty"`
 	JudgeModel    *ModelRef           `yaml:"judge_model,omitempty"`
 }
 
@@ -233,7 +263,7 @@ func MigrateWiring(storeDir string) (string, error) {
 		}
 	}
 	if user.SeatModels == nil {
-		user.SeatModels = map[string]ModelRef{}
+		user.SeatModels = map[string]ModelRefList{}
 	}
 	for seat, m := range repo.SeatModels {
 		if _, ok := user.SeatModels[seat]; !ok {
@@ -280,13 +310,38 @@ func (c *Config) PrimaryRef() (ModelRef, error) {
 }
 
 // RefFor returns the model for a seat, falling back to the primary.
-func (c *Config) RefFor(seat SeatName) (ModelRef, error) {
+// RefsFor returns the staffing of a seat: the configured list when it
+// carries at least one complete ref, otherwise the primary as the single
+// default instance.
+func (c *Config) RefsFor(seat SeatName) ([]ModelRef, error) {
 	if c.SeatModels != nil {
-		if ref, ok := c.SeatModels[string(seat)]; ok && ref.Provider != "" && ref.Model != "" {
-			return ref, nil
+		if refs, ok := c.SeatModels[string(seat)]; ok {
+			out := make([]ModelRef, 0, len(refs))
+			for _, ref := range refs {
+				if ref.Provider != "" && ref.Model != "" {
+					out = append(out, ref)
+				}
+			}
+			if len(out) > 0 {
+				return out, nil
+			}
 		}
 	}
-	return c.PrimaryRef()
+	ref, err := c.PrimaryRef()
+	if err != nil {
+		return nil, err
+	}
+	return []ModelRef{ref}, nil
+}
+
+// RefFor returns the first staffing ref of a seat (the judge fallback path
+// and any single-model caller still go through here).
+func (c *Config) RefFor(seat SeatName) (ModelRef, error) {
+	refs, err := c.RefsFor(seat)
+	if err != nil {
+		return ModelRef{}, err
+	}
+	return refs[0], nil
 }
 
 // JudgeRef returns the judge model: judge_model first, then
@@ -308,9 +363,34 @@ func (c *Config) SetSeatModel(seat string, ref ModelRef) error {
 		return fmt.Errorf("unknown seat %q (roster: %s, judge)", seat, strings.Join(seatNames(), ", "))
 	}
 	if c.SeatModels == nil {
-		c.SeatModels = map[string]ModelRef{}
+		c.SeatModels = map[string]ModelRefList{}
 	}
-	c.SeatModels[seat] = ref
+	c.SeatModels[seat] = ModelRefList{ref}
+	return nil
+}
+
+// AddSeatModel appends one staffing ref to a seat. Same-seat staff must
+// differ: an exact duplicate is a config error. The judge is not a seat —
+// it stays a single anonymous member staffed by judge_model.
+func (c *Config) AddSeatModel(seat string, ref ModelRef) error {
+	switch SeatName(seat) {
+	case SeatImplementer, SeatCutter, SeatClarity, SeatConsistency,
+		SeatCompleteness, SeatLoophole, SeatEconomy:
+	default:
+		if SeatName(seat) == SeatJudge {
+			return fmt.Errorf("the judge is a single anonymous seat — assign it with: vanguard scout config model set judge %s", ref.String())
+		}
+		return fmt.Errorf("unknown seat %q (roster: %s, judge)", seat, strings.Join(seatNames(), ", "))
+	}
+	if c.SeatModels == nil {
+		c.SeatModels = map[string]ModelRefList{}
+	}
+	for _, existing := range c.SeatModels[seat] {
+		if existing == ref {
+			return fmt.Errorf("seat %s is already staffed with %s — same-seat models must differ", seat, ref.String())
+		}
+	}
+	c.SeatModels[seat] = append(c.SeatModels[seat], ref)
 	return nil
 }
 
@@ -392,9 +472,23 @@ func (c *Config) Validate() error {
 // validateModelRefs checks that seat and judge model references resolve to
 // a configured provider model.
 func (c *Config) validateModelRefs() error {
-	for seat, m := range c.SeatModels {
-		if (m.Provider != "" || m.Model != "") && !c.modelRefValid(m) {
-			return fmt.Errorf("seat_models[%s]: %s references an unknown provider/model", seat, m.String())
+	for seat, refs := range c.SeatModels {
+		if len(refs) > 1 {
+			seen := map[ModelRef]bool{}
+			for _, m := range refs {
+				if m.Provider == "" || m.Model == "" {
+					return fmt.Errorf("seat_models[%s]: every staff entry needs both provider and model", seat)
+				}
+				if seen[m] {
+					return fmt.Errorf("seat_models[%s]: duplicate staff %s — same-seat models must differ", seat, m.String())
+				}
+				seen[m] = true
+			}
+		}
+		for _, m := range refs {
+			if (m.Provider != "" || m.Model != "") && !c.modelRefValid(m) {
+				return fmt.Errorf("seat_models[%s]: %s references an unknown provider/model", seat, m.String())
+			}
 		}
 	}
 	if c.JudgeModel.Provider != "" && !c.modelRefValid(c.JudgeModel) {
