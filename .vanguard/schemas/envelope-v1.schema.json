@@ -22,10 +22,11 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["doc", "status"],
+        "required": ["doc"],
         "additionalProperties": false,
         "properties": {
           "doc": { "type": "string" },
+          "target": { "type": "string" },
           "status": { "enum": ["fresh", "stale", "dirty", "unobserved"] },
           "triggered_watches": { "type": "array", "items": { "type": "string" } },
           "changed_paths": { "type": "array", "items": { "type": "string" } },
@@ -55,10 +56,10 @@
               "additionalProperties": false,
               "properties": {
                 "name": { "type": "string" },
-                "status": { "enum": ["pending", "pass", "fail"] },
+                "status": { "enum": ["pending", "pass", "failed"] },
                 "exit_code": { "type": "integer" },
                 "command": { "type": "string" },
-                "output": { "type": "string" }
+                "stderr": { "type": "string" }
               }
             }
           },
@@ -72,6 +73,7 @@
     "unobserved": { "type": "array", "items": { "type": "string" } },
     "affected_in_range": { "type": "array", "items": { "type": "string" } },
     "lock_lost": { "type": "boolean" },
+    "warnings": { "type": "array", "items": { "type": "string" } },
     "hints": { "type": "array", "items": { "type": "string" } },
     "lock": {
       "type": "object",
