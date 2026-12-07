@@ -66,13 +66,38 @@ func TestCloseVerdictsSingleSoftSeat(t *testing.T) {
 	cfg := scoutTestConfig("http://unused")
 	cfg.defaults()
 	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
-	clusters := []Cluster{{Kind: KindAmbiguous, Severity: SeverityMajor, Evidence: EvidenceOpinion, Seats: []string{"clarity"}}}
+	clusters := []Cluster{{Kind: KindAmbiguous, Severity: SeverityMinor, Evidence: EvidenceOpinion, Seats: []string{"clarity"}}}
 	caller.closeVerdicts(context.Background(), "artifact", clusters, nil)
 	if clusters[0].Verdict != VerdictUnverifiedSuspicion {
-		t.Fatalf("single seat + opinion must stay UNVERIFIED_SUSPICION, got %s", clusters[0].Verdict)
+		t.Fatalf("single seat + non-MAJOR must stay UNVERIFIED_SUSPICION, got %s", clusters[0].Verdict)
 	}
 	if clusters[0].ClosingRule == "" {
 		t.Fatal("closing rule must be recorded")
+	}
+}
+
+// A lone-seat MAJOR cluster goes to the judge: some seats are alone by rule
+// (clarity withdraws from loophole clusters), and the finding must not die
+// unverified for lack of company.
+func TestCloseVerdictsLoneMajorGoesToJudge(t *testing.T) {
+	t.Setenv("SCOUT_TEST_KEY", "test-key")
+	baseURL := newMockLLM(t, func(system, user, model string) string {
+		if !strings.Contains(system, "JUDGE") {
+			t.Errorf("expected judge prompt, got %q", firstLine(system))
+		}
+		return `{"verdict":"CONFIRMED","rationale":"quote matches the artifact"}`
+	})
+	cfg := scoutTestConfig(baseURL)
+	cfg.defaults()
+	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
+	artifact := "line one\nline two\n"
+	clusters := []Cluster{{
+		Kind: KindLoophole, Severity: SeverityMajor, Evidence: EvidenceQuoted,
+		Span: LineSpan{1, 1}, Seats: []string{"loophole"},
+	}}
+	caller.closeVerdicts(context.Background(), artifact, clusters, nil)
+	if clusters[0].Verdict != VerdictConfirmed {
+		t.Fatalf("lone-seat MAJOR must reach the judge, got %s (%s)", clusters[0].Verdict, clusters[0].ClosingRule)
 	}
 }
 

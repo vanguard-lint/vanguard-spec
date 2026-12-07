@@ -86,11 +86,13 @@ func containsSeat(seats []string, s string) bool {
 
 // closeVerdicts applies the chairman verdict table (design §6):
 //   - mechanical evidence (code gates only, by construction) always confirms;
-//   - two or more distinct seats agreeing on a MAJOR cluster → parallel judge
-//     calls decide;
-//   - non-MAJOR agreements and single soft seats stay UNVERIFIED_SUSPICION —
-//     spending judge calls on severities that cannot drive the exit code
-//     would only add latency and model noise.
+//   - every MAJOR cluster goes to a parallel judge call, regardless of seat
+//     count — a lone seat is no reason to let a MAJOR claim die unverified,
+//     and some seats are alone by rule (clarity withdraws from loophole
+//     clusters, so a pure LOOPHOLE finding has one vote);
+//   - non-MAJOR clusters stay UNVERIFIED_SUSPICION — spending judge calls on
+//     severities that cannot drive the exit code would only add latency and
+//     model noise.
 //
 // The debate round from the source design is deferred (design §9).
 func (c *modelCaller) closeVerdicts(ctx context.Context, artifact string, clusters []Cluster, findings []Finding) {
@@ -105,14 +107,14 @@ func (c *modelCaller) closeVerdicts(ctx context.Context, artifact string, cluste
 		case cl.Evidence.Rank() >= EvidenceMechanical.Rank():
 			cl.Verdict = VerdictConfirmed
 			cl.ClosingRule = "mechanical evidence (code gate)"
-		case len(cl.Seats) >= 2 && cl.Severity == SeverityMajor:
+		case cl.Severity == SeverityMajor:
 			targets = append(targets, cl)
 		case len(cl.Seats) >= 2:
 			cl.Verdict = VerdictUnverifiedSuspicion
 			cl.ClosingRule = "2+ seats agree but severity is non-MAJOR; judge skipped"
 		default:
 			cl.Verdict = VerdictUnverifiedSuspicion
-			cl.ClosingRule = "single seat, no mechanical evidence"
+			cl.ClosingRule = "single seat, non-MAJOR; judge skipped"
 		}
 	}
 	if len(targets) == 0 {
