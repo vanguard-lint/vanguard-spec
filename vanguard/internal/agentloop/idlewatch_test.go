@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -78,6 +79,49 @@ func TestIdleWatchdogStopsOnClose(t *testing.T) {
 			t.Fatal("watchdog fired after close")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// The watchdog must abort the in-flight HTTP request itself: a server that
+// sends the SSE head and one line and then stalls forever must yield an
+// idle timeout, never a StreamAttempt blocked past the idle bound. Binding
+// the request to the caller's ctx instead of the watchdog's child context
+// made cancelStream a no-op against the body read — this test pins the fix.
+func TestIdleWatchdogAbortsStalledStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		<-r.Context().Done() // stall: no more bytes, connection stays open
+	}))
+	defer srv.Close()
+
+	c := NewOpenAICompatStreamer(srv.URL, "k", "m")
+	c.Timeout = 100 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan StreamAttemptResult, 1)
+	go func() {
+		done <- c.StreamAttempt(ctx, StreamRequest{
+			Model:    "m",
+			Messages: []Message{TextMessage(RoleUser, "hi")},
+		})
+	}()
+
+	select {
+	case res := <-done:
+		if res.Error == nil {
+			t.Fatalf("stalled stream must surface an error, got finish=%v", res.FinishReason)
+		}
+		if !contains(res.Error.Error(), "idle") {
+			t.Fatalf("stalled stream must fail as an idle timeout, got: %v", res.Error)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("StreamAttempt blocked on a stalled stream — the watchdog could not abort the request")
 	}
 }
 
