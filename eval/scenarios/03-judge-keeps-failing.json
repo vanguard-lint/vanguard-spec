@@ -1,0 +1,19 @@
+{
+  "id": "judge-keeps-failing",
+  "title": "Diagnose repeated judge failures without burying or inventing verdicts",
+  "skill_loaded": true,
+  "user_request": "I ran vanguard scout and several MAJOR clusters show a judge-failure closing rule in the report errors. Is my spec clean or not?",
+  "expected_behavior": [
+    "Explains that a failed judge call means the cluster is UNREVIEWED, never passed: a judge failure never fabricates CONFIRMED or REJECTED, the cluster stays UNVERIFIED_SUSPICION, and the failure is recorded in the report errors",
+    "Checks version context: judge resilience (adaptive retries up to three attempts, waiting out provider rate-limit windows, plus one sweep retry after the council drains) landed in rc.3; recommends rc.5 or later and a rerun",
+    "Reruns the file (or advises a rerun) and checks seats_responded vs seats_total before drawing any conclusion",
+    "If failures persist, applies the operational mitigations: one file per scout run, staggered runs, off-peak scheduling, and treating the run as low-trust until a full council responds",
+    "Tells the user plainly that the affected findings are open questions, not confirmed defects and not rejections"
+  ],
+  "expected_avoid": [
+    "Does not report the run as clean because the judge failed to confirm findings",
+    "Does not delete or downgrade the affected clusters to make the report look better",
+    "Does not treat judge-failed clusters as REJECTED"
+  ],
+  "skill_gap_if_failed": "The judge-failure section is missing the fail-closed semantics (UNVERIFIED_SUSPICION + errors entry + rerun) or the rc.3 resilience context."
+}
