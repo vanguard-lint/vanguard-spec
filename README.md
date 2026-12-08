@@ -124,20 +124,26 @@ all documents fresh (exit 0)
 | `vanguard init` | Scaffold the `.vanguard/` store. |
 | `vanguard check` | Classify every watched document: `fresh`, `stale`, `dirty`, `unobserved`, or `lock lost`. |
 | `vanguard check <doc-id>` | Check a single document. |
-| `vanguard check --path <path>` | Check the documents whose watch scope covers a path. |
+| `vanguard check --path <path>` | Check the documents whose watch scope covers a path. Every claimant is listed — fresh claimants are exit-neutral, stale/unobserved/dirty drive the exit bits. |
 | `vanguard check --from <sha> --to <sha>` | Attribute staleness to a commit range. |
 | `vanguard check --strict` | Elevate unwatched/unobserved gaps to a fatal exit bit. |
 | `vanguard check --format json` | Emit the JSON envelope for CI and agents. |
-| `vanguard observe <doc-id>` | Attest one document — the only lockfile-mutating command. |
+| `vanguard observe <doc-id>` | Attest one document - the only lockfile-mutating command. |
 | `vanguard observe --all` | Bootstrap hatch: attest documents currently in the unobserved set. |
 | `vanguard observe --at <RFC3339>` | Record an explicit attestation timestamp (for CI runs). |
 | `vanguard observe --prune` | Drop lock entries whose id no longer exists. |
+| `vanguard scout <file>` | Council-review one markdown artifact: mechanical gates plus eight LLM seats with an anonymous judge. Proposes minimal fixes, never edits the artifact. Exit 0 clean, 3 open MAJOR findings, 4 execution error. |
+| `vanguard scout <file> -o report.json` | Write the full structured report (clusters with verdicts, fix previews, per-seat token accounting) to a file. |
+| `vanguard scout config provider add\|list\|remove` | Wire LLM providers; API keys stay in environment variables. |
+| `vanguard scout config model` | Assign models to the seats and the judge. |
+| `vanguard scout config migrate` | One-time move of LLM wiring from the store to `~/.vanguard/scout.yaml`. |
 
 Structure errors are always fatal; per-document staleness composes into the exit bitmask, so one number carries the whole verdict.
 
 ## Learn more
 
-- [Design document](https://github.com/vanguard-lint/vanguard-spec/blob/main/.vanguard/docs/design/vanguard.md) — the full contract: CLI surface, lock schema, exit bits.
+- [Design document](https://github.com/vanguard-lint/vanguard-spec/blob/main/.vanguard/docs/design/vanguard.md) - the full contract: CLI surface, lock schema, exit bits.
+- [Scout design](https://github.com/vanguard-lint/vanguard-spec/blob/main/.vanguard/docs/design/scout.md) - the council-review contract: seats, evidence ladder, comprehension gate, judge.
 - [Blog](https://vanguard-lint.github.io/blog/) — why spec staleness is a build problem, and how the harness is built.
 - [Contributing](CONTRIBUTING.md) and [security policy](SECURITY.md).
 
