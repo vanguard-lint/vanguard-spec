@@ -528,7 +528,13 @@ func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequ
 		}
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint+"/chat/completions", bytes.NewReader(raw))
+	// The idle watchdog below must be able to abort the in-flight request,
+	// so the HTTP call is bound to a child context the watchdog cancels.
+	// Binding it to the caller's ctx would leave a stalled stream blocking
+	// in Body.Read with nothing able to wake it until the caller gives up.
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+	httpReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, c.Endpoint+"/chat/completions", bytes.NewReader(raw))
 	if err != nil {
 		return StreamAttemptResult{
 			FinishReason: FinishError,
@@ -555,8 +561,6 @@ func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequ
 	if idle <= 0 {
 		idle = 120 * time.Second
 	}
-	streamCtx, cancelStream := context.WithCancel(ctx)
-	defer cancelStream()
 	body := newIdleTimeoutReader(resp.Body, idle)
 	watchDone := make(chan struct{})
 	go func() {
