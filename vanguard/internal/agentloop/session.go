@@ -717,22 +717,38 @@ func (m *MemorySessionStore) Load(_ context.Context, sessionID string) (*Session
 	return NewSession(hdr, evs)
 }
 
+// SaveEvents appends a contiguous batch of new events, following the
+// deepseek-harness persistence contract (its assertContiguous gate): the
+// writer owns the authoritative chain and storage never merges, dedupes, or
+// drops by seq. A batch that does not continue the stored log contiguously
+// is rejected as a whole — nothing is stored and nothing is silently
+// skipped — and the header materializes only together with the first events,
+// so an all-events-dropped save can never leave an empty shell session
+// behind (bug sweep F15).
 func (m *MemorySessionStore) SaveEvents(_ context.Context, header SessionHeader, newEvents []SessionEvent) error {
-	if len(newEvents) == 0 && header.ID == "" {
+	if len(newEvents) == 0 {
+		// DSH lazy materialization: a session that never appended an event
+		// never existed. No header-only artifact is written here.
 		return nil
+	}
+	if header.ID == "" {
+		return fmt.Errorf("save events: header id is empty")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	existing := m.sessions[header.ID]
+	for i, ev := range newEvents {
+		if want := len(existing) + i; ev.Seq != want {
+			return fmt.Errorf(
+				"save events for session %q: append seq mismatch: expected %d at index %d, got %d",
+				header.ID, want, i, ev.Seq,
+			)
+		}
+	}
 	if _, exists := m.headers[header.ID]; !exists {
 		m.headers[header.ID] = header
 	}
-	existing := m.sessions[header.ID]
-	for _, ev := range newEvents {
-		if ev.Seq == len(existing) {
-			existing = append(existing, ev)
-		}
-	}
-	m.sessions[header.ID] = existing
+	m.sessions[header.ID] = append(existing, newEvents...)
 	return nil
 }
 
