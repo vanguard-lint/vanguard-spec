@@ -358,7 +358,7 @@ func TestReviewAfterFires(t *testing.T) {
 	if d.Status != StatusStale || !containsString(d.TriggeredWatches, "review_after") {
 		t.Fatalf("status = %s triggered = %v", d.Status, d.TriggeredWatches)
 	}
-	// Re-observe (the review act) clears the clock â€” the engine's clock is
+	// Re-observe (the review act) clears the clock — the engine's clock is
 	// the attestation source, so observe at the advanced instant.
 	e3, err := Load(store, Options{Now: later})
 	if err != nil {
@@ -409,6 +409,30 @@ func TestPathReverseLookup(t *testing.T) {
 	}
 	if len(res2.Envelope.Documents) != 0 {
 		t.Fatalf("unrelated path must not match: %+v", res2.Envelope.Documents)
+	}
+}
+
+// A fresh claimant is listed too, exit-neutral: "0 documents" must be
+// unambiguous — no document claims this path — so the reverse lookup
+// reports every claimant and lets the status separate fresh from
+// actionable.
+func TestPathLookupListsFreshClaimants(t *testing.T) {
+	_, store := scaffold(t)
+	e := load(t, store)
+	if _, err := e.Observe(ObserveRequest{DocID: "payments"}); err != nil {
+		t.Fatal(err)
+	}
+	e2 := load(t, store)
+	res, err := e2.Check(Selection{Mode: ModePath, Path: "src/payments", PathIsDir: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := res.Envelope.Documents
+	if len(docs) != 1 || docs[0].Doc != "payments" || docs[0].Status != StatusFresh {
+		t.Fatalf("fresh claimant must be listed: %+v", docs)
+	}
+	if res.Envelope.ExitBits != 0 {
+		t.Fatalf("a fresh claimant contributes no exit bits, got %d", res.Envelope.ExitBits)
 	}
 }
 
