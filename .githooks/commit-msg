@@ -12,7 +12,7 @@ case ":$PATH:" in
   *) PATH="/usr/bin:$PATH" ;;
 esac
 
-subject=$(head -n 1 "$msg_file")
+subject=$(head -n 1 "$msg_file" | tr -d '\r')
 
 # skip merge commits
 case "$subject" in
@@ -32,7 +32,12 @@ fail() {
 echo "$subject" | grep -Eq "^($types)(\(($scopes)\))?: [a-z0-9].*$" \
   || fail "subject does not match <type>(<scope>)?: <lowercase subject>"
 
-len=$(echo -n "$subject" | wc -c)
+# Character count, not byte count: the rule's limit is 72 chars. Portable
+# UTF-8 counting without locale-dependent wc -m (MSYS wc -m is byte-oriented
+# regardless of locale, mawk on CI counts bytes too): a character is any byte
+# except a UTF-8 continuation byte (0x80-0xBF), so strip continuations with
+# tr and count what remains.
+len=$(printf '%s' "$subject" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')
 [ "$len" -le 72 ] || fail "subject is $len chars (limit 72)"
 
 echo "$subject" | grep -Eq '\.$' && fail "subject must not end with a period"
