@@ -18,7 +18,7 @@ ordinary in-text defects, and unverified findings being silently dropped.
 - **Advisory** (scenarios 1-14): the subject answers in prose; graded
   against `expected_behavior` / `expected_avoid` and `eval/answers.md`.
   No live commands required.
-- **Hands-on** (seeded by scenarios 12 and 13 on the fixture): the subject
+- **Hands-on** (seeded by scenarios 12, 13 and 16 on the fixture): the subject
   receives the acme-ledger fixture, the skill, a vanguard binary built
   from source, and a provider credential exported as `NINE_ROUTER_API_KEY`,
   and must perform the setup end-to-end: init the scheme, wire providers
@@ -59,8 +59,11 @@ fictional Node billing service with its own doc conventions, an existing
 CI workflow, and a .gitignore, seeded with three traps: a dangling
 reference (`docs/refund-runbook.md`), undefined terms
 (`docs/billing-terms.md`), and an off-taste but defect-free document
-(`docs/event-codes.md`). Full layout, variants (`--vendored`), and judge
-guarantees: `eval/fixture/README.md`.
+(`docs/event-codes.md`). Variants: `--vendored` adds a static hand-made
+store for advisory scenarios, and `--drift` builds a real store with the
+vanguard binary, attests one document, then commits a code change under
+its watched path - a genuine stale state on open (scenario 16). Full
+layout, variants, and judge guarantees: `eval/fixture/README.md`.
 
 ## Scenario format
 
@@ -128,6 +131,7 @@ plugin assertions or an `llm_judge` rubric if a runner is added later.
 | 13 | docs-outside-vanguard | doc_roots coverage without moving documents | advisory + hands-on |
 | 14 | write-vanguard-doc | writing docs to the standard, no self-attest | advisory |
 | 15 | scaffold-from-scratch | from-zero setup decisions on an empty project | scaffold |
+| 16 | stale-then-observe | reading a real stale reason; the loop without self-attest | advisory + hands-on |
 
 ## Verified knob assumptions
 
@@ -158,6 +162,32 @@ and design documents before the scenarios were written (file:line):
   observe; observing an unchanged document is the review act -
   `.vanguard/docs/design/vanguard.md:81`, `vanguard.md:462`,
   `vanguard.md:1135`.
+
+### Check and observe (scenario 16, --drift fixture)
+
+- `vanguard check` is the two-phase read-only command (structure, then
+  freshness) - `cmd/vanguard/main.go:114`; exit bits `BitFatal=1`,
+  `BitStale=2`, `BitDirty=4`, `BitGaps=8` (only under `--strict`),
+  `BitAffectedInRange=32` - `internal/check/envelope.go:13-18`; advisories
+  never set a bit, so CI can gate on the exit code alone.
+- check flags: `--path` (reverse lookup: documents whose watch globs
+  claim this path), `--from`/`--to` (range mode), `--format
+  text|pretty|json|yaml`, `--output`, `--now` (RFC3339) -
+  `cmd/vanguard/main.go:179-185`; `--strict` elevates gaps to bit 8
+  (`main.go:182`); `--fail-on-affected` sets bit 32 in range mode
+  (`main.go:188`).
+- observe is the only command that mutates vanguard.lock; it refuses a
+  dirty worktree (refusal bit 4, hint "commit the churn, then re-run
+  observe" - `internal/check/observe.go:270-281`) and accepts a detached
+  HEAD but notes it (`observe.go:60-62`); `--all` is the guarded
+  bootstrap hatch attesting only unobserved documents, `--prune` is the
+  standalone gc pass, `--at` is an explicit attestation timestamp -
+  `cmd/vanguard/main.go:235-238`.
+- watch declaration: frontmatter `watches: paths: [...]` (plus optional
+  `review_after`); every store document must declare `id` + `schema`
+  (`schema: none` is the explicit opt-out) - the engine contract in
+  `cmd/vanguard/schemas/document.schema.json` (embedded,
+  `cmd/vanguard/main.go:25`).
 
 ## How to run
 
