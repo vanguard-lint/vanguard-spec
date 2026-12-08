@@ -64,7 +64,8 @@ warnings (additional-root warnings carry the root-prefixed path).
   `ReviewAfterSeconds` [docmodel.go:parseDocument].
 - Markdown requires a closed `---` frontmatter block; over the cap is fatal
   with a split-the-document hint [docmodel.go:parseMarkdownFrontmatter].
-- Frontmatter YAML is strict: duplicate keys, anchors, aliases are fatal
+- Frontmatter YAML is strict: duplicate keys, anchors, aliases, and merge
+  keys are fatal
   [docmodel.go:decodeStrict, docmodel.go:rejectYAMLTricks].
 - Whole-document formats (json/yaml) extract the engine keys strictly
   while every other top-level field is user-owned content, never an error;
