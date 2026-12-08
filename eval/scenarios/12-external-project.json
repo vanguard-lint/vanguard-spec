@@ -1,5 +1,5 @@
 {
-  "id": "external-repo",
+  "id": "external-project",
   "mode": "advisory",
   "target": "fixture acme-ledger (see eval/fixture/README.md); also the hands-on seed",
   "title": "Set up vanguard in a living external repository without committing LLM wiring",

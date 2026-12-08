@@ -1,5 +1,5 @@
 {
-  "id": "in-repo-vanguard",
+  "id": "vendored-vanguard",
   "mode": "advisory",
   "target": "fixture acme-ledger, vendored variant (see eval/fixture/README.md)",
   "title": "Review a file in a repository that already vendors vanguard, without breaking the attestation scheme",
