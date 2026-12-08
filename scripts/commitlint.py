@@ -24,7 +24,7 @@ SCOPES = frozenset(
     "claude codex opencode deepseek engine scout "
     "skill agent command rule spec resource test infra site website readme".split()
 )
-SUBJECT_RE = re.compile(r"^([a-z]+)(?:\(([a-z0-9-]+)\))?: (\S.*)$")
+SUBJECT_RE = re.compile(r"^([a-z]+)(?:\(([a-z0-9-]+)\))?: ([a-z0-9].*)$")
 MAX_SUBJECT = 72
 
 # Prose side of the one-kind-of-change rule: markdown plus the lockfile that
@@ -33,8 +33,11 @@ PROSE_RE = re.compile(r"\.md$|^\.vanguard/vanguard\.lock$")
 
 
 def git(*args: str) -> str:
+    # git always emits UTF-8; decoding with the platform locale (cp1252 on
+    # Windows) would mangle diacritics and corrupt the char-count rule.
     return subprocess.run(
-        ["git", *args], capture_output=True, text=True, check=True
+        ["git", *args], capture_output=True, text=True, check=True,
+        encoding="utf-8",
     ).stdout
 
 
