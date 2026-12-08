@@ -1,6 +1,6 @@
 ---
 name: vanguard-spec
-description: Review specification documents with the vanguard CLI council reviewer (vanguard scout) and manage document freshness (check, observe). Use when the user asks to review, audit, or quality-check a spec, design doc, runbook, or rules file; mentions vanguard, scout, seats, findings, clusters, exit codes, gate blocks, degraded runs, staleness, or attestations; or wants spec review wired into CI.
+description: Keep specification documents honest over time with the vanguard CLI (check, observe, the lock) and review them with the council (vanguard scout). Use when the user asks to keep a spec, design doc, runbook, or rules file in sync with the code it describes; mentions vanguard, staleness, attestation, the lock, check, observe, seats, findings, clusters, exit codes, gate blocks, or degraded runs; or wants document lifecycle or spec review wired into CI.
 ---
 
 # vanguard-spec
@@ -8,18 +8,32 @@ description: Review specification documents with the vanguard CLI council review
 ## What it is
 
 `vanguard` is a standalone CLI that keeps specification documents honest.
-`scout` reviews ONE markdown file with a council of eight LLM seats
-(implementer, cutter, clarity, consistency, completeness, loophole,
-economy, comprehension) plus an anonymous judge; a deterministic chairman
-(code, not a model) clusters same-kind overlapping findings and closes
-each with a verdict. Scout never edits the artifact - findings and fix
-previews only.
+Its core is the document lifecycle: `check` verifies that documents are
+still fresh against the code they describe, and `observe` attests a
+reviewed document into `vanguard.lock`. Both are deterministic, need no
+model, and work right after `vanguard init` - this is the half to reach
+for first, every day.
 
-`check` and `observe` are a separate deterministic subsystem (no LLM)
-that manages freshness and attestation through `vanguard.lock` - see
-Lifecycle below.
+On top of that, the `scout` command reviews ONE markdown file with a
+council of eight LLM seats (implementer, cutter, clarity, consistency,
+completeness, loophole, economy, comprehension) plus an anonymous judge;
+a deterministic chairman (code, not a model) clusters same-kind
+overlapping findings and closes each with a verdict. Scout never edits
+the artifact - findings and fix previews only. Scout is the add-on
+review half; it needs LLM wiring and is optional.
 
 ## Concepts
+
+Lifecycle (the core half):
+
+| Term | Meaning |
+|---|---|
+| lock | `.vanguard/vanguard.lock` - the shared attestation record |
+| attestation | a recorded `observe`: this document was reviewed and is accurate as of commit X |
+| staleness | code moved after the attestation; `check` names the documents and commits involved |
+| watch globs | patterns in the store saying which paths each document guards |
+
+Council review (the add-on half):
 
 | Term | Meaning |
 |---|---|
@@ -37,20 +51,22 @@ MINOR at parse time; quotes are verified inside the claimed span.
 
 ## Setup
 
-First run = install, init, wire, smoke-run, in that order:
+First run = install, init, commit. The lifecycle works from step 2 with
+zero LLM wiring; step 3 is only for council reviews.
 
 ```sh
 # 1. install: release assets ship a .sha256 sidecar - verify it
 go install github.com/vanguard-lint/vanguard/cmd/vanguard@latest
 
 cd <repo-root>
-vanguard init            # 2. scaffold .vanguard/ (store, lock, docs/, schemas/)
+vanguard init            # 2. scaffold .vanguard/ - commit the store now;
+                         #    check and observe are ready immediately
 
-# 3. wiring - lives in ~/.vanguard/scout.yaml, never committed
+# 3. ONLY for reviews - wiring lives in ~/.vanguard/scout.yaml, never committed
 vanguard scout config provider add --base-url <url> --api-key-env <ENV> --model <name>
 vanguard scout config model set judge <provider>/<model>
 vanguard scout config model set <seat> <provider>/<model>   # every seat
-vanguard scout docs/short-spec.md -f json                   # 4. smoke-run
+vanguard scout docs/short-spec.md -f json                   # smoke-run
 ```
 
 - Model refs are `<provider>/<model>`; ids may contain slashes. A seat
@@ -80,7 +96,7 @@ vanguard scout docs/short-spec.md -f json                   # 4. smoke-run
   global default `**/*.md`. Globs use a closed syntax - no nested
   braces, no fused `**`, no `../` escapes.
 
-### Lifecycle: check, observe, and the lock
+## Lifecycle: check, observe, and the lock
 
 - `vanguard check [doc-id]` - read-only, two phases (structure, then
   freshness). Advisories never set the exit bit, so CI gates on the exit
@@ -88,11 +104,16 @@ vanguard scout docs/short-spec.md -f json                   # 4. smoke-run
 - `vanguard observe DOC-ID` - attest a document as reviewed and accurate
   as of HEAD. The ONLY command that mutates `vanguard.lock`.
 
-Loop: code committed, then `check` names the stale documents and the
-commits that made them stale; a human reviews against the current code
-(scout findings are an input, not a substitute); the document is updated
-if needed and committed; `observe` re-attests; the lock is committed as
-reviewable history.
+The daily loop:
+
+1. Code changes are committed.
+2. `vanguard check` names the documents that went stale and the commits
+   that made them stale.
+3. A human reviews the flagged document against the current code. Scout
+   findings are an input to that review, not a substitute for it.
+4. The document is updated if needed, and committed.
+5. `vanguard observe DOC-ID` re-attests at the new commit.
+6. The lock is committed, so the attestation becomes reviewable history.
 
 Engine discipline - do not work around it:
 
@@ -101,7 +122,8 @@ Engine discipline - do not work around it:
 - Editing a document never clears staleness; only observe does. Commit
   the lock immediately after observing.
 - `check --path DIR --format json` - reverse lookup BEFORE editing:
-  which watch globs claim this path, and are they stale?
+  which watch globs claim this path, and are they stale? Ask this before
+  touching a module, not after.
 - `check --strict` elevates unwatched and unobserved gaps to exit bit 8.
 - `observe --all` attests only currently unobserved documents - once
   after init, not a habit. `observe --prune` drops entries whose id is
@@ -112,6 +134,8 @@ a human review happened - never fabricate it, never edit
 `vanguard.lock` by hand; confirm the review before observing on request.
 
 ## Running a review
+
+Everything below is about scout, the optional review half.
 
 ```sh
 vanguard scout docs/auth-spec.md -f json          # JSON to stdout
@@ -209,6 +233,7 @@ and post the summary for humans. Reporting-only: no auto-fix, no auto-PR.
 
 Gate on exit codes; capture `$?` to distinguish 3 from 4; schedule full
 sweeps weekly; the key env var name is the only thing ever committed.
+For the lifecycle half, gate CI on `check` exit codes the same way.
 
 ## Working with humans
 
@@ -224,15 +249,16 @@ sweeps weekly; the key env var name is the only thing ever committed.
   UNVERIFIED_SUSPICION - rerun once; if it persists, surface it as an
   open question. Never delete or rewrite findings to clean a report.
 - Scout never edits: proposals are previews; applying them is a human
-  decision.
+  decision. Attestations (`observe`) are always a human act.
 
 ## Quick reference
 
 ```sh
 vanguard init                                    # scaffold .vanguard/
+vanguard check [doc-id] --format json            # freshness two-phase (no LLM)
+vanguard check --path DIR --format json          # reverse lookup before editing
+vanguard observe DOC-ID                          # attest: only lock-mutating command
 vanguard scout FILE -o report.json               # review one file, save JSON
 vanguard scout config provider add|list|remove   # LLM wiring (keys stay in env)
 vanguard scout config model set|add|clear ...    # assign / staff seats and judge
-vanguard check [doc-id] --format json            # freshness two-phase (no LLM)
-vanguard observe DOC-ID                          # attest: only lock-mutating command
 ```
