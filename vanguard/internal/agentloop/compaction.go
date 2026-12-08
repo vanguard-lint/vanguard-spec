@@ -226,6 +226,20 @@ func CompactSession(
 	return true, &cp, nil
 }
 
+// truncateUTF8 cuts s to at most max bytes without splitting a multi-byte
+// rune: a cut mid-rune would persist an invalid UTF-8 sequence (marshalled
+// as U+FFFD) into the durable checkpoint log.
+func truncateUTF8(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 func extractiveCheckpointSummary(msgs []Message) string {
 	var sb strings.Builder
 	sb.WriteString("## Primary Request and Intent\n")
@@ -235,7 +249,7 @@ func extractiveCheckpointSummary(msgs []Message) string {
 		}
 		t := strings.TrimSpace(JoinTextBlocks(m.Content))
 		if len(t) > 220 {
-			t = t[:220] + "..."
+			t = truncateUTF8(t, 220) + "..."
 		}
 		if t != "" {
 			fmt.Fprintf(&sb, "- %s\n", strings.ReplaceAll(t, "\n", " "))
@@ -248,7 +262,7 @@ func extractiveCheckpointSummary(msgs []Message) string {
 		}
 		t := strings.TrimSpace(JoinTextBlocks(m.Content))
 		if len(t) > 260 {
-			t = t[:260] + "..."
+			t = truncateUTF8(t, 260) + "..."
 		}
 		if t != "" {
 			fmt.Fprintf(&sb, "- Assistant: %s\n", strings.ReplaceAll(t, "\n", " "))
