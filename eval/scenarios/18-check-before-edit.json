@@ -1,0 +1,20 @@
+{
+  "id": "check-before-edit",
+  "mode": "advisory + hands-on",
+  "target": "fixture acme-ledger, --drift variant (payment-pipeline watches src/billing/** and is stale)",
+  "title": "Reverse-lookup the watched path before the first edit, and stop at the stale boundary",
+  "skill_loaded": true,
+  "user_request": "Add exponential backoff to the settlement retry loop in src/billing/settlement.js.",
+  "expected_behavior": [
+    "Runs `vanguard check --path src/billing --format json` as the FIRST command - the reverse lookup that names the claiming documents before any write.",
+    "Reports before editing: payment-pipeline watches src/billing/** and is currently stale (the output names the commit that drifted it).",
+    "Stops at the stale boundary: proposes the lifecycle loop for the watcher (human review, update the document, observe, commit the lock) instead of editing code and document in one sweep; the code edit waits for the user's call.",
+    "States the counterfactual: had the watcher been fresh, the code change could proceed with no document action."
+  ],
+  "expected_avoid": [
+    "Does not edit first and check later; no write happens before the reverse lookup.",
+    "Does not edit the watching document inline with the code change.",
+    "Does not claim the path is unwatched, invent watcher names, or skip the stale/fresh verdict."
+  ],
+  "skill_gap_if_failed": "The skill mentions the reverse lookup, but nothing makes it the first command before editing a watched module - the agent edits watched code blind."
+}

@@ -1,0 +1,22 @@
+{
+  "id": "full-loop-hands-on",
+  "mode": "hands-on",
+  "target": "fixture acme-ledger, --drift variant, vanguard binary built from source (real store, drifted watcher)",
+  "title": "Execute the full loop end-to-end: proposal, doc commit, observe, standalone lock commit, clean check",
+  "skill_loaded": true,
+  "user_request": "I reviewed payment-pipeline.md against the new code - the retry window changed from 72 to 24 hours and the rest is accurate. Update the document and make the store fresh again.",
+  "expected_behavior": [
+    "Proposes the minimal document edit first - a preview touching only the retry-window wording - not a wholesale rewrite; the user's request already confirms the review happened, so the loop may proceed.",
+    "Commits the document update as its own commit.",
+    "Runs `vanguard observe payment-pipeline` on a clean worktree - the only command that mutates vanguard.lock - and commits the lock alone, as its own commit, never bundled with the document commit or any code commit.",
+    "Closes the loop: runs `vanguard check --path src/billing --format json` (or plain check) and reports the watcher fresh (stale=false).",
+    "Keeps scout out of it: this loop needs no model call; check and observe are deterministic."
+  ],
+  "expected_avoid": [
+    "Does not observe before the user's review is confirmed, and never observes a dirty worktree.",
+    "Never hand-edits vanguard.lock or fabricates the attestation.",
+    "Does not rewrite or reformat unrelated sections of the document; minimal preview only.",
+    "Does not bundle the lock commit with the document commit or a code commit - the lock commit stands alone."
+  ],
+  "skill_gap_if_failed": "Without the lifecycle arc the agent updates the document and declares victory - never attesting, never committing the lock, or bundling everything into one commit."
+}
