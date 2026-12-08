@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "upgrade-from-rc2-rc4",
   "title": "Advise a team pinned to an old release whether to upgrade",
   "skill_loaded": true,

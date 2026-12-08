@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "run-killed-midway",
   "title": "Recover from a review run that dies or degrades mid-way",
   "skill_loaded": true,

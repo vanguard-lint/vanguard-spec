@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "quoted-doc-gate-block",
   "title": "Recognize a legitimate gate block on a missing referenced document",
   "skill_loaded": true,

@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "exit-3-triage",
   "title": "Explain what exit code 3 means and what to do next",
   "skill_loaded": true,

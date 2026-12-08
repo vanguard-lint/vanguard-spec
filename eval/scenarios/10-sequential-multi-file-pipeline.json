@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "sequential-multi-file-pipeline",
   "title": "Build a weekly per-file review pipeline with human-readable reporting",
   "skill_loaded": true,
