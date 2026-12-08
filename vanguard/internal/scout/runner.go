@@ -123,20 +123,31 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 	c.st.mu.Unlock()
 
 	var lastErr error
+	var lastAnswer string
 	budget := otherAttempts
 	for attempt := 0; attempt < budget; attempt++ {
 		sessionID := fmt.Sprintf("scout-%s-%d", sessionTag, seq)
 		if attempt > 0 {
 			sessionID += "-retry"
 		}
-		answer, err := c.oneTurn(ctx, ref, prov, key, system, user, sessionID, sessionTag)
+		// The retry must tell the model what went wrong (rc.7 repair
+		// context); resending the identical prompt reproduces the
+		// identical malformation.
+		attemptUser := user
+		if attempt > 0 {
+			attemptUser = user + repairContext(lastErr)
+		}
+		answer, err := c.oneTurn(ctx, ref, prov, key, system, attemptUser, sessionID, sessionTag)
 		if err == nil && validate != nil {
-			err = validate(answer)
+			if verr := validate(answer); verr != nil {
+				err = &validateAnswerErr{msg: verr.Error()}
+			}
 		}
 		if err == nil {
 			return answer, nil
 		}
 		lastErr = err
+		lastAnswer = answer
 		if ctx.Err() != nil {
 			return "", err
 		}
@@ -150,11 +161,11 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 			// An empty answer spends tokens and is not cured by
 			// waiting: never extend for it.
 			if attempt+1 >= emptyAttempts {
-				return "", lastErr
+				return exhaust(lastErr, lastAnswer)
 			}
 		default:
 			if attempt+1 >= otherAttempts && budget < rateLimitAttempts {
-				return "", lastErr
+				return exhaust(lastErr, lastAnswer)
 			}
 		}
 		if attempt < budget-1 {
@@ -164,6 +175,21 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 			case <-time.After(retryDelay(err, attempt)):
 			}
 		}
+	}
+	// Exhausted on answer validation: hand back the last raw answer so
+	// the caller can salvage valid parts — strict seat validation is a
+	// repair aid, not a veto.
+	return exhaust(lastErr, lastAnswer)
+}
+
+// exhaust closes an attempt budget: a validation failure hands back the
+// last raw answer so the caller can salvage valid parts (strict seat
+// validation is a repair aid, not a veto); every other terminal failure
+// carries no answer.
+func exhaust(lastErr error, lastAnswer string) (string, error) {
+	var verr *validateAnswerErr
+	if errors.As(lastErr, &verr) && lastAnswer != "" {
+		return lastAnswer, lastErr
 	}
 	return "", lastErr
 }
@@ -253,6 +279,35 @@ func (e *emptyAnswerErr) Error() string {
 	return fmt.Sprintf("model call %s returned an empty answer", e.ref)
 }
 
+// validateAnswerErr marks an answer that arrived but failed the caller's
+// validation: unbalanced JSON, a schema violation, a contract breach.
+// The provider did its job — this is a model formatting failure, so it
+// burns the tight budget; what rc.7 adds is the repair context: the next
+// attempt's prompt carries the validation failure, because a retry that
+// resends the identical prompt reliably reproduces the identical
+// malformation.
+type validateAnswerErr struct{ msg string }
+
+func (e *validateAnswerErr) Error() string { return e.msg }
+
+// repairContext builds the corrective addendum appended to the user
+// message on retries after a failed answer validation or an empty
+// answer: the model must learn WHAT was wrong, or a deterministic
+// malformation (trailing bracket, preamble prose, empty output) repeats
+// verbatim across the whole attempt budget.
+func repairContext(err error) string {
+	var empty *emptyAnswerErr
+	if errors.As(err, &empty) {
+		return "\n\nYour previous answer was empty. Return the strict JSON object now; no prose before or after."
+	}
+	var verr *validateAnswerErr
+	if errors.As(err, &verr) {
+		return "\n\nYour previous answer failed validation: " + verr.msg +
+			"\nFix exactly that problem and return ONLY the corrected strict JSON object; no prose before or after."
+	}
+	return ""
+}
+
 // oneTurn executes exactly one RunTurn against the provider and returns the
 // answer text; usage is accounted even on failure paths that received tokens.
 func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderConfig, key, system, user, sessionID, tag string) (string, error) {
@@ -320,8 +375,27 @@ func runSeat(ctx context.Context, caller *modelCaller, seat SeatName, ref ModelR
 	lint *LintResult, refs *RefReport, lineCount int) ([]Finding, []string, *CompClaim, error) {
 	system := seatPrompt(seat, caller.cfg.Language, lens)
 	user := seatUserPrompt(artifact, lint, refs)
-	answer, err := caller.ask(ctx, ref, system, user, string(seat))
+	// The seat's answer validates inside the same class-weighted budget
+	// as its transport (rc.7): an answer that arrives but violates the
+	// closed schema is a model formatting failure the next attempt can
+	// fix, and the repair context carries the violation back. The old
+	// path validated after the budget — a seat died on its first
+	// malformed answer (observed: implementer, "no balanced JSON";
+	// completeness, trailing bracket).
+	answer, err := caller.askValidated(ctx, ref, system, user, string(seat),
+		func(a string) error {
+			_, _, _, perr := parseFindingsStrict(a, string(seat), lineCount)
+			return perr
+		})
 	if err != nil {
+		// Budget spent on validation failures: salvage what the answer
+		// does contain (the lenient parse drops the invalid findings and
+		// keeps the valid ones) before giving up the seat's vote.
+		var verr *validateAnswerErr
+		if errors.As(err, &verr) && answer != "" {
+			caller.recordError("seat %s: %v; salvaging valid findings", seat, err)
+			return parseFindings(answer, string(seat), lineCount)
+		}
 		return nil, nil, nil, err
 	}
 	findings, warnings, claim, err := parseFindings(answer, string(seat), lineCount)
@@ -337,6 +411,19 @@ func runSeat(ctx context.Context, caller *modelCaller, seat SeatName, ref ModelR
 // seat's top-level deliverables travel alongside the findings; other seats
 // return a nil claim.
 func parseFindings(answer, seat string, lineCount int) ([]Finding, []string, *CompClaim, error) {
+	return parseFindingsMode(answer, seat, lineCount, false)
+}
+
+// parseFindingsStrict is parseFindings with the closed schema enforced on
+// the whole answer: any invalid finding fails the parse instead of being
+// dropped. It exists so the retry budget can carry the contract violation
+// back to the model (rc.7); callers fall back to the lenient parse only
+// after the budget is spent.
+func parseFindingsStrict(answer, seat string, lineCount int) ([]Finding, []string, *CompClaim, error) {
+	return parseFindingsMode(answer, seat, lineCount, true)
+}
+
+func parseFindingsMode(answer, seat string, lineCount int, strict bool) ([]Finding, []string, *CompClaim, error) {
 	raw, err := extractJSON(answer)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("seat %s: %w", seat, err)
@@ -373,6 +460,9 @@ func parseFindings(answer, seat string, lineCount int) ([]Finding, []string, *Co
 			f.Evidence = EvidenceQuoted
 		}
 		if err := validateFinding(&f, lineCount); err != nil {
+			if strict {
+				return nil, nil, nil, fmt.Errorf("finding %d: %w", i, err)
+			}
 			warnings = append(warnings, fmt.Sprintf("seat %s finding %d dropped: %v", seat, i, err))
 			continue
 		}
