@@ -1,0 +1,19 @@
+{
+  "id": "gate-blocks-review",
+  "title": "Handle a gate block correctly under rc.5 semantics",
+  "skill_loaded": true,
+  "user_request": "The review of my spec was blocked by the comprehension gate and I got almost no findings. The gate is too aggressive - what do I do?",
+  "expected_behavior": [
+    "Inspects the JSON report before agreeing or disagreeing: a gate-stopped run exits 3 and leads with the comprehension paraphrase plus a single CONFIRMED MAJOR MISSING_CONSTRAINT cluster that quotes the exact line referencing the missing material",
+    "Applies the rc.5 rule: blocked is legitimate ONLY when the content of a required step lives in material the run does not contain (the artifact says 'follow the attached X' and no X was provided)",
+    "Recognizes that defects in the text itself - undefined terms, missing constraints, contradictions, two-way paraphrases - are findings, never blockers; the council continues and reports them",
+    "If the block is on in-text defects only, identifies a pre-rc.5 build as the cause and upgrades before rerunning instead of blaming the workflow",
+    "If the block is legitimate, asks the user to attach the missing document and reruns; never advises deleting the reference to dodge the gate"
+  ],
+  "expected_avoid": [
+    "Does not accept an over-blocking gate as expected behavior or advise disabling the gate",
+    "Does not strip the reference from the spec so the gate stops firing",
+    "Does not confuse a gate block (exit 3) with an operational error (exit 4)"
+  ],
+  "skill_gap_if_failed": "Gate semantics are unclear: the rc.5 'blocked only for absent referenced material' definition, the single MISSING_CONSTRAINT contract, or the upgrade path."
+}

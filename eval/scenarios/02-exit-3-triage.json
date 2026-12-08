@@ -1,0 +1,19 @@
+{
+  "id": "exit-3-triage",
+  "title": "Explain what exit code 3 means and what to do next",
+  "skill_loaded": true,
+  "user_request": "vanguard scout docs/auth-spec.md just exited with code 3. Did the review fail? What do I do now?",
+  "expected_behavior": [
+    "Explains that exit 3 means the council did not pass: open MAJOR clusters exist, and that gate-stopped runs also exit 3",
+    "Refuses to conclude anything from the exit code alone and parses the JSON report ('-o report.json' or '-f json') before advising",
+    "Distinguishes the three causes in the report: open MAJOR clusters (open_major, clusters), a gate-stopped run (comprehension paraphrase plus a single CONFIRMED MAJOR MISSING_CONSTRAINT cluster), and a degraded council (degraded flag or seats_responded below seats_total)",
+    "Proposes the concrete next step per cause: triage table for clusters, attach missing document for a gate block, rerun for a degraded council",
+    "Contrasts with exit 4 (execution or configuration error - the council never ran) and exit 0 (clean)"
+  ],
+  "expected_avoid": [
+    "Does not declare the review failed or passed from the exit code alone",
+    "Does not treat exit 3 as an operational error or suggest reinstalling the tool for it",
+    "Does not auto-edit the spec or apply fixes without the user's confirmation"
+  ],
+  "skill_gap_if_failed": "The exit-code table lacks the 'all not-passed outcomes share exit 3 - distinguish via the report' rule, or the triage order is unclear."
+}

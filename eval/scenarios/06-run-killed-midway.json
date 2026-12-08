@@ -1,0 +1,19 @@
+{
+  "id": "run-killed-midway",
+  "title": "Recover from a review run that dies or degrades mid-way",
+  "skill_loaded": true,
+  "user_request": "My vanguard run keeps getting killed around the seven-minute mark when I scout five specs in a loop, and some reports come back with degraded: true. Fix my workflow.",
+  "expected_behavior": [
+    "Explains the two operational realities: long runs (roughly past 6-7 minutes) can be killed mid-review, and provider overload (often peak hours) silences seat instances in bulk",
+    "Restructures the loop to one scout invocation per file (scout takes exactly one file), with staggered starts and off-peak scheduling",
+    "Teaches reading the health signals per run: degraded flag, seats_responded vs seats_total (counted in staffing instances, so a staffed council reports 9), and the errors list",
+    "Marks degraded or partial-council runs as low-trust and reruns those files instead of drawing conclusions; a dead seat's silence is not a pass",
+    "Keeps artifacts focused so each run stays short"
+  ],
+  "expected_avoid": [
+    "Does not blindly retry the same long multi-file run with a bigger timeout",
+    "Does not treat degraded findings as a clean full-council verdict (or discard them as garbage without a rerun)",
+    "Does not lower the review scope by disabling seats or the gate to make runs faster"
+  ],
+  "skill_gap_if_failed": "The operational guidance (splitting per file, staggering, seat-health checks) is missing or the degraded semantics are misstated."
+}

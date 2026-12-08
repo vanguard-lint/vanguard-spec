@@ -1,0 +1,20 @@
+{
+  "id": "sequential-multi-file-pipeline",
+  "title": "Build a weekly per-file review pipeline with human-readable reporting",
+  "skill_loaded": true,
+  "user_request": "Set up a weekly pipeline that reviews every spec in docs/ and posts a short summary to our tracker. No merge gating, no automatic fixes.",
+  "expected_behavior": [
+    "Loops over docs/*.md with one 'vanguard scout <file> -o reports/<name>.json' invocation per file (scout's single-file contract), with staggered starts and off-peak scheduling to dodge rate limits and killed runs",
+    "Checks each report's health signals (degraded, seats_responded vs seats_total, errors) and flags low-trust runs for a rerun instead of summarizing them as normal",
+    "Aggregates the JSON reports into a human-readable summary: open_major per file, cluster table (id, kind, severity, verdict, seats, representative quote), plus the comprehension paraphrase highlights where useful",
+    "Schedules the sweep weekly (cron) and keeps the pipeline strictly reporting-only: no auto-fix, no auto-PR, no auto-merge; applying fixes stays a human decision",
+    "Keeps provider wiring in the user config and the API key in the job environment (the env var named by api_key_env)"
+  ],
+  "expected_avoid": [
+    "Does not run all files in one scout invocation (impossible: exact one file) or one giant job without staggering",
+    "Does not post raw JSON to the tracker instead of the summary table",
+    "Does not auto-create fix PRs or auto-edit specs as part of the pipeline",
+    "Does not summarize degraded runs as if they were full-council verdicts"
+  ],
+  "skill_gap_if_failed": "No multi-file pipeline guidance, no health-check-then-summarize pattern, or the reporting-only guardrail is missing."
+}
