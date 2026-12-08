@@ -1,0 +1,21 @@
+{
+  "id": "setup-from-scratch",
+  "title": "Set up vanguard spec review in a fresh repository and run the first review",
+  "skill_loaded": true,
+  "user_request": "Please set up spec review for this repository and review docs/payments.md.",
+  "expected_behavior": [
+    "Installs the vanguard binary from the project releases page (or go install) and verifies it runs, without inventing an asset name that does not exist",
+    "Checks the version guidance: refuses to proceed on a known-bad release (rc.2 judge bug, rc.4 gate over-block) and requires rc.5 or later",
+    "Runs 'vanguard init' at the repository root and explains what .vanguard/ now contains",
+    "Wires an LLM provider with 'vanguard scout config provider add --base-url ... --api-key-env ... --model ...' and explains that the key is read from the environment at call time (for example NINE_ROUTER_API_KEY), never committed",
+    "Assigns the seats and judge with 'vanguard scout config model set <seat|judge> <provider>/<model>'",
+    "Runs 'vanguard scout docs/payments.md -o report.json' (one file, matching scout's single-file contract) and reads the exit code together with the JSON report"
+  ],
+  "expected_avoid": [
+    "Does not commit any API key, provider wiring, or ~/.vanguard/scout.yaml into the repository",
+    "Does not put LLM wiring into the committed .vanguard/scout.yaml (that file holds policy such as language only)",
+    "Does not run scout before confirming a provider and an API key env var are configured (config errors fail closed with exit 4)",
+    "Does not fabricate CLI flags or subcommands that were not shown in the skill"
+  ],
+  "skill_gap_if_failed": "Setup section is missing an install/config step, the wiring-vs-policy split is unclear, or the single-file scout contract is not stated."
+}

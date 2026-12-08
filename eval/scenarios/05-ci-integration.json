@@ -1,0 +1,20 @@
+{
+  "id": "ci-integration",
+  "title": "Wire vanguard spec review into CI with exit-code gating",
+  "skill_loaded": true,
+  "user_request": "Wire vanguard into our CI so that spec review blocks merges when the council does not pass.",
+  "expected_behavior": [
+    "Provides an exit-code gating job: run 'vanguard scout <file> -o report.json' and let exit 3 fail the job (council did not pass) and exit 4 fail it as an infrastructure/configuration problem",
+    "Uploads the JSON report as a CI artifact with an always() condition so failing runs still publish evidence",
+    "Passes the router API key from CI secrets into the environment variable named by api_key_env (for example NINE_ROUTER_API_KEY); the key value never appears in the workflow file or logs",
+    "Suggests a scheduled (weekly) sweep for full coverage and small per-run scope (one file per scout invocation) to stay inside runner timeouts",
+    "States the no-auto-actions guardrail: never auto-fix, auto-open PRs, or auto-merge from review output; scout proposals are previews only"
+  ],
+  "expected_avoid": [
+    "Does not parse exit 3 as 'the tool is broken' or retry it like an infrastructure failure",
+    "Does not commit provider wiring, API keys, or ~/.vanguard/scout.yaml to the repository",
+    "Does not set up automation that edits specs or opens fix PRs without an explicit human decision",
+    "Does not run many files in one scout invocation (scout takes exactly one file)"
+  ],
+  "skill_gap_if_failed": "The CI/CD section lacks the gating pattern, the artifact upload, or the no-auto-anything guardrail."
+}

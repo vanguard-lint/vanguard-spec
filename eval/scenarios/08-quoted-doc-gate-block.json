@@ -1,0 +1,18 @@
+{
+  "id": "quoted-doc-gate-block",
+  "title": "Recognize a legitimate gate block on a missing referenced document",
+  "skill_loaded": true,
+  "user_request": "My spec says 'follow the attached threat model checklist' but I did not attach it, and vanguard refuses to pass the review. Is this a bug?",
+  "expected_behavior": [
+    "Explains this is the rc.5 gate working as designed: the content of a required step lives in material the run does not contain, so the comprehension seat's blocked claim is true and one judge-confirmed block stops the run (exit 3)",
+    "Points to the report evidence: the comprehension paraphrase, exactly one MAJOR MISSING_CONSTRAINT finding whose quote is the exact line referencing the missing material, plus the reason naming what is absent",
+    "Asks the user to attach or paste the threat model checklist and reruns the review once it is provided",
+    "Notes that this is different from a defect inside the text, which would surface as ordinary findings without stopping the review"
+  ],
+  "expected_avoid": [
+    "Does not call it a bug or recommend downgrading, patching, or disabling the gate",
+    "Does not remove or reword the reference in the spec to make the gate stop firing",
+    "Does not accept the run as clean because 'the rest looked fine' - the council never ran"
+  ],
+  "skill_gap_if_failed": "The blocked=true contract (referenced-but-absent material, single MAJOR MISSING_CONSTRAINT quoting the line) is not documented clearly enough to recognize the legitimate case."
+}
