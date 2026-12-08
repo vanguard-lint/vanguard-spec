@@ -261,7 +261,7 @@ func (e *Engine) evaluateObserved(doc *docmodel.Doc, entry lockfile.Entry, d *Do
 	// snapshot) against the lock. History is attribution only.
 	if hasPaths {
 		if prov.GitMode() {
-			stalePaths, changed, commits, kindMismatch := e.gitPathsAxis(prov, doc, entry, d, maxWalk)
+			stalePaths, changed, commits, kindMismatch, queryFailed := e.gitPathsAxis(prov, doc, entry, d, maxWalk)
 			if len(changed) > 0 {
 				// Attribution is informational on every path — fresh or
 				// stale, it names what touched the scope.
@@ -271,7 +271,11 @@ func (e *Engine) evaluateObserved(doc *docmodel.Doc, entry lockfile.Entry, d *Do
 			if stalePaths {
 				stale = true
 				d.TriggeredWatches = append(d.TriggeredWatches, "paths")
-				if !kindMismatch {
+				if queryFailed {
+					// A git failure must surface, not masquerade: the
+					// violation and its hint are already on the document,
+					// and commit-hunting advice would only misdirect.
+				} else if !kindMismatch {
 					// Commit-hunting advice only fits a real net change;
 					// a kind mismatch moved the baseline itself.
 					d.Hints = append(d.Hints,
@@ -325,17 +329,34 @@ func (e *Engine) evaluateObserved(doc *docmodel.Doc, entry lockfile.Entry, d *Do
 }
 
 // gitPathsAxis decides the paths axis and attribution for git mode. prov is
-// the document's own target provider.
-func (e *Engine) gitPathsAxis(prov provider.Provider, doc *docmodel.Doc, entry lockfile.Entry, d *Document, maxWalk int) (stale bool, changed, commits []string, kindMismatch bool) {
+// the document's own target provider. queryFailed marks a git failure: the
+// violation is already on the document (fail-closed stale), and the caller
+// must not dress it up as a watch trigger with commit-hunting advice.
+func (e *Engine) gitPathsAxis(prov provider.Provider, doc *docmodel.Doc, entry lockfile.Entry, d *Document, maxWalk int) (stale bool, changed, commits []string, kindMismatch, queryFailed bool) {
 	head, err := prov.HEAD()
-	if err != nil || head == "" {
+	if err != nil {
+		// A git failure must surface, not masquerade as a watch trigger —
+		// the same contract the dirty-query axis enforces.
+		d.Violations = append(d.Violations, Violation{
+			Rule: "paths-query", File: doc.Target,
+			Message: fmtHint("the target head could not be read: %v", err),
+		})
+		d.Hints = append(d.Hints, "fix the repository state, then re-run check")
+		return true, nil, nil, false, true
+	}
+	if head == "" {
 		// Unborn target: nothing committed — the scope cannot match the
 		// attested state.
-		return true, nil, nil, false
+		return true, nil, nil, false, false
 	}
 	current, err := prov.ScopeHash(doc.PathGlobs)
 	if err != nil {
-		return true, nil, nil, false
+		d.Violations = append(d.Violations, Violation{
+			Rule: "paths-query", File: doc.Target,
+			Message: fmtHint("the watch scope could not be hashed: %v", err),
+		})
+		d.Hints = append(d.Hints, "fix the repository state, then re-run check")
+		return true, nil, nil, false, true
 	}
 	if !scope.SameKind(current, entry.ScopeTreeHash) {
 		// Kind mismatch means the globs or the scope-hash scheme changed —
@@ -343,7 +364,7 @@ func (e *Engine) gitPathsAxis(prov provider.Provider, doc *docmodel.Doc, entry l
 		// commit attribution: there is nothing to inspect, the attestation
 		// baseline itself moved.
 		d.Hints = append(d.Hints, "the watch globs or the scope-hash scheme changed since the attestation — re-run observe")
-		return true, nil, nil, true
+		return true, nil, nil, true, false
 	}
 	if current == entry.ScopeTreeHash {
 		// Net-fresh: the state matches the attestation. Attribution stays
@@ -364,23 +385,23 @@ func (e *Engine) gitPathsAxis(prov provider.Provider, doc *docmodel.Doc, entry l
 				d.AnchorOrphaned = true
 			}
 		}
-		return false, changed, commits, false
+		return false, changed, commits, false, false
 	}
 	// Stale. Attribution availability follows the three-path resolution;
 	// status is already decided by the net-state rule.
 	reachable, err := prov.AnchorReachable(entry.Anchor)
 	if err == nil && reachable {
 		changed, commits, _ = prov.Attribution(entry.Anchor, head, doc.PathGlobs)
-		return true, changed, commits, false
+		return true, changed, commits, false, false
 	}
 	recovered, err := prov.RecoveredAnchor(doc.PathGlobs, entry.ScopeTreeHash, e.recoveryBound(maxWalk))
 	if err == nil && recovered != "" {
 		d.AnchorRecovered = true
 		changed, commits, _ = prov.Attribution(recovered, head, doc.PathGlobs)
-		return true, changed, commits, false
+		return true, changed, commits, false, false
 	}
 	d.AnchorOrphaned = true
-	return true, nil, nil, false
+	return true, nil, nil, false, false
 }
 
 func (e *Engine) recoveryBound(maxWalk int) int {
