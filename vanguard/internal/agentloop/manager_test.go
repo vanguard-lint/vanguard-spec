@@ -13,7 +13,7 @@ import (
 // tests (the turn never starts).
 type queueGateStreamer struct{}
 
-func (queueGateStreamer) Configured() bool    { return true }
+func (queueGateStreamer) Configured() bool     { return true }
 func (queueGateStreamer) ProviderName() string { return "gate" }
 func (queueGateStreamer) ModelName() string    { return "gate-model" }
 func (queueGateStreamer) StreamAttempt(ctx context.Context, req StreamRequest) StreamAttemptResult {
