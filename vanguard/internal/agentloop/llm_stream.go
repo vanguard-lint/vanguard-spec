@@ -97,17 +97,32 @@ func NewOpenAICompatStreamer(endpoint, apiKey, model string) *OpenAICompatStream
 		// streams were cut at 120s and re-billed on every retry. Dead
 		// endpoints are caught by ResponseHeaderTimeout; silent streams by
 		// the idle watchdog in StreamAttempt.
-		HTTP: &http.Client{
-			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
-				DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
-				TLSHandshakeTimeout:   15 * time.Second,
-				ResponseHeaderTimeout: 120 * time.Second,
-				ForceAttemptHTTP2:     true,
-			},
-		},
+		HTTP:    &http.Client{Transport: streamTransport()},
 		Timeout: 120 * time.Second,
 	}
+}
+
+// streamTransport builds the transport shared by constructed and fallback
+// clients: per-call deadlines come from ResponseHeaderTimeout (dead
+// endpoints), the idle watchdog (silent streams), and the caller's context
+// — never from an overall client timeout (see NewOpenAICompatStreamer).
+func streamTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 120 * time.Second,
+		ForceAttemptHTTP2:     true,
+	}
+}
+
+// fallbackStreamClient is the client for a zero-value streamer (HTTP nil):
+// identical to the constructor's client — in particular no overall
+// Timeout, which would cap the whole SSE body read and amputate long
+// reasoning streams (bug sweep: the fallback rebuilt the 120s total cap
+// the constructor had removed).
+func fallbackStreamClient() *http.Client {
+	return &http.Client{Transport: streamTransport()}
 }
 
 // idleTimeoutError is the watchdog's failure: the stream went silent.
@@ -547,7 +562,7 @@ func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequ
 
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 120 * time.Second}
+		client = fallbackStreamClient()
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
