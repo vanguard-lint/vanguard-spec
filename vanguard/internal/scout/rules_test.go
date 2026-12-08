@@ -32,7 +32,7 @@ func TestEmbeddedRulesComplete(t *testing.T) {
 	// Severity vocabulary must match the output schema (MAJOR/MINOR/INFO).
 	// OCR-style [BLOCK]/[WARN] labels would force the model to guess a mapping.
 	for _, name := range []string{"implementer", "cutter", "clarity", "consistency",
-		"completeness", "loophole", "economy", judgeRuleName} {
+		"completeness", "loophole", "economy", "comprehension", judgeRuleName} {
 		lens, _ := embeddedLens(name)
 		if strings.Contains(lens, "[BLOCK]") || strings.Contains(lens, "[WARN]") {
 			t.Errorf("rule file %s.md uses [BLOCK]/[WARN]; use the schema severities [MAJOR]/[MINOR]", name)

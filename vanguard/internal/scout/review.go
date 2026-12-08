@@ -127,7 +127,7 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 					return
 				}
 				c := caller.withTools(reg)
-				found, warns, serr := runSeat(ctx, c, seat, ref, lenses[string(seat)], clean, lint, refs, lineCount)
+				found, warns, paraphrase, serr := runSeat(ctx, c, seat, ref, lenses[string(seat)], clean, lint, refs, lineCount)
 				for _, w := range warns {
 					caller.recordError("%s", w)
 				}
@@ -138,6 +138,12 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 				mu.Lock()
 				responded++
 				all = append(all, found...)
+				// The comprehension paraphrase is a report deliverable, not a
+				// finding: one entry per responded comprehension instance,
+				// printed first in the text report (design §Council).
+				if seat == SeatComprehension && paraphrase != "" {
+					rep.Paraphrases = append(rep.Paraphrases, paraphrase)
+				}
 				mu.Unlock()
 			}(seat, ref)
 		}
