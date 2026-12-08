@@ -105,3 +105,78 @@ func TestQueuedTurnRunsWhenNoReset(t *testing.T) {
 		t.Fatal("queued turn neither ran nor returned")
 	}
 }
+
+// Regression (bug sweep): the agents map only shrank via ResetSession, so
+// a long-running host leaked one agent per session forever. A turn's lease
+// must evict the idle agent after it releases.
+func TestManagerEvictsIdleAgentAfterAsk(t *testing.T) {
+	m := NewAgentManager(DefaultAgentConfig(), queueGateStreamer{}, NewMemorySessionStore())
+	// The stub fails the turn immediately, but the lease mechanics are the
+	// same: acquire → turn → release → evict-if-idle.
+	if _, err := m.Ask(context.Background(), TurnInput{SessionID: "evict-sess", Prompt: "one"}, false); err == nil {
+		t.Fatal("stub streamer must fail the turn (precondition)")
+	}
+	m.mu.Lock()
+	_, alive := m.agents["evict-sess"]
+	leases := len(m.leases)
+	m.mu.Unlock()
+	if alive {
+		t.Fatal("idle agent must be evicted after its last lease releases")
+	}
+	if leases != 0 {
+		t.Fatalf("no lease may outlive its release, got %d", leases)
+	}
+}
+
+// Concurrent holders share the session's agent; eviction happens only
+// after the LAST holder releases.
+func TestManagerLeaseRefCounting(t *testing.T) {
+	m := NewAgentManager(DefaultAgentConfig(), queueGateStreamer{}, NewMemorySessionStore())
+	ag, release1 := m.acquireAgent("lease-sess")
+	ag2, release2 := m.acquireAgent("lease-sess")
+	if ag2 != ag {
+		t.Fatal("concurrent holders must share the session's agent")
+	}
+	m.mu.Lock()
+	l := m.leases[ag]
+	m.mu.Unlock()
+	if l == nil || l.holders != 2 {
+		t.Fatalf("two holders must refcount to 2, got %+v", l)
+	}
+	release1()
+	m.mu.Lock()
+	_, alive := m.agents["lease-sess"]
+	m.mu.Unlock()
+	if !alive {
+		t.Fatal("agent must stay registered while another holder is active")
+	}
+	release2()
+	m.mu.Lock()
+	_, alive = m.agents["lease-sess"]
+	m.mu.Unlock()
+	if alive {
+		t.Fatal("agent must be evicted after the last holder releases")
+	}
+}
+
+// A mid-turn agent (phase != idle) is not evicted on release: a queued
+// turn keeps its agent.
+func TestManagerLeaseKeepsBusyAgent(t *testing.T) {
+	m := NewAgentManager(DefaultAgentConfig(), queueGateStreamer{}, NewMemorySessionStore())
+	ag, release := m.acquireAgent("busy-sess")
+	ag.mu.Lock()
+	ag.phase = PhaseRunning // simulate a turn still executing
+	ag.mu.Unlock()
+	release()
+	m.mu.Lock()
+	_, alive := m.agents["busy-sess"]
+	m.mu.Unlock()
+	if !alive {
+		t.Fatal("a busy agent must not be evicted by a release")
+	}
+	// Let it settle idle again so the test leaves no goroutine surprises.
+	ag.mu.Lock()
+	ag.phase = PhaseIdle
+	ag.idleCond.Broadcast()
+	ag.mu.Unlock()
+}
