@@ -48,6 +48,10 @@ whole-segments-only; dotfiles match like any file.
 - Directory decision rules: glob exhausted while the path continues → false;
   path consumed → true; `**` absorbs the remaining segments; a literal
   mismatch prunes [pathmatch.go:couldClaimDir].
+- Matching terminates in polynomial time: `matchSegs` and `matchSegment`
+  memoize index pairs already proven unmatchable, so an adversarial glob
+  ("*a*a*a*…b" against a long path) cannot backtrack exponentially and hang
+  a check run [pathmatch.go:matchSegs, pathmatch.go:matchSegment].
 
 ## Side effects
 
@@ -57,4 +61,6 @@ None — pure string logic.
 
 The 11 mandatory `decide()` vectors (`TestPathVectors`), 10 normalization
 spellings, 4 classification outcomes, brace expansion, 9 rejections, escape
-semantics, 16 match cases, and dotfile matching [pathmatch_test.go].
+semantics, 16 match cases, dotfile matching, and the bounded adversarial
+globs (`TestAdversarialGlobsNeverHang`, `TestAdversarialMatchNeverHang`)
+[pathmatch_test.go, hang_test.go].
