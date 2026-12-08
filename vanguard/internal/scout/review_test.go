@@ -31,6 +31,28 @@ func TestQuoteSpanMissingQuote(t *testing.T) {
 	}
 }
 
+// Multi-byte runes must not skew the byte-offset-to-line mapping: the
+// normalized index is a byte offset, the line map counts runes.
+func TestQuoteSpanMultibyteArtifacts(t *testing.T) {
+	artifact := "# Tài liệu\n\nDòng hai có dấu tiếng Việt.\nDòng ba.\n"
+	from, to, ok := quoteSpan(artifact, "Dòng hai có dấu tiếng Việt.")
+	if !ok {
+		t.Fatal("quote in an accented artifact must be located")
+	}
+	if from != 3 || to != 3 {
+		t.Fatalf("span = %d-%d, want 3-3", from, to)
+	}
+	// CJK: three bytes per rune, five lines before the quote.
+	artifact = "一\n二\n三\n四\n五\n六の行に引用がある\n"
+	from, to, ok = quoteSpan(artifact, "六の行に引用がある")
+	if !ok {
+		t.Fatal("quote in a CJK artifact must be located")
+	}
+	if from != 6 || to != 6 {
+		t.Fatalf("span = %d-%d, want 6-6", from, to)
+	}
+}
+
 func TestBuildClaimExcerptAnchorsOnQuotes(t *testing.T) {
 	// A seat reported span 1-1 for a quote that lives on line 250 of a large
 	// artifact; the judge excerpt must still contain the quoted line while
