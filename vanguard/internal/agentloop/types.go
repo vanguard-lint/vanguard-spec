@@ -208,6 +208,7 @@ var (
 	reBalanceDepleted   = regexp.MustCompile(`(?i)\b(?:balance|credits?)[\s_-]+(?:exhausted|depleted)\b`)
 	reOutOfBudget       = regexp.MustCompile(`(?i)\bout[\s_-]+of[\s_-]+(?:credits?|budget)\b`)
 	reResetAfter        = regexp.MustCompile(`(?i)reset after (\d+)s`)
+	reRemainingCounter  = regexp.MustCompile(`(?i)\bRemaining:\s*-?\d+`)
 )
 
 // IsContextWindowExceededError recognizes OpenAI-compatible context-overflow wording.
@@ -226,6 +227,18 @@ func IsQuotaExceededError(detail string) bool {
 		reExceededQuota.MatchString(detail) ||
 		reBalanceDepleted.MatchString(detail) ||
 		reOutOfBudget.MatchString(detail)
+}
+
+// HasRateLimitResetWindow reports whether the detail names a provider-side
+// reset window or a Remaining counter: the error describes a rate-limit
+// bucket that refills, not a hard quota depletion. Gateways word these
+// "rate limit exceeded" or "usage limit exceeded" alike —
+// "usage limit exceeded for org netmind on model ...: Remaining: -23784
+// (reset after 1s)" is a waitable 429, never QUOTA (bug sweep: the quota
+// regexes ran first, the loop read QUOTA as permanent and gave up instead
+// of waiting out the stated window).
+func HasRateLimitResetWindow(detail string) bool {
+	return reResetAfter.MatchString(detail) || reRemainingCounter.MatchString(detail)
 }
 
 // ParseRetryAfter parses an HTTP Retry-After header (seconds or HTTP-date).
@@ -267,6 +280,15 @@ func ClassifyHTTPStatusError(status int, detail string, retryAfter time.Duration
 	msg := strings.TrimSpace(detail)
 	if msg == "" {
 		msg = http.StatusText(status)
+	}
+	// A provider-stated reset window wins over quota-looking wording: the
+	// bucket refills, so the retry loop can wait it out (see
+	// HasRateLimitResetWindow). True quota depletion never names a window.
+	if HasRateLimitResetWindow(msg) {
+		if retryAfter <= 0 {
+			retryAfter = ParseRetryAfterDetail(msg)
+		}
+		return &LlmError{Code: ErrCodeRateLimit, Message: msg, Status: status, RetryAfter: retryAfter}
 	}
 	if IsQuotaExceededError(msg) {
 		return &LlmError{Code: ErrCodeQuotaExceeded, Message: msg, Status: status}
