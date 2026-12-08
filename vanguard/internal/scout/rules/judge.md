@@ -28,4 +28,11 @@ Decision rules:
   evidence belongs is a valid quote for this kind. REJECT when the artifact
   does source or qualify the claim somewhere (as an estimate, assumption,
   or goal).
+- Absence claims (MISSING_CONSTRAINT, UNASKED_GAP, UNTESTABLE) are
+  confirmable only when the claimed gap changes a decision the artifact's
+  own text requires an executor to make: the failure_scenario must name
+  that concrete decision, and the artifact text must carry the purpose or
+  rule the gap defeats. Speculative completeness — any document could
+  always contain more — is REJECT even when every quote matches; say in
+  the rationale which decision the missing text would have changed.
 - When quotes disagree with each other, REJECT and name the mismatch.
