@@ -274,3 +274,87 @@ func docByID2(e *Engine, id string) (*Document, bool) {
 	}
 	return nil, false
 }
+
+// A range bounded inside one target's history is unreadable for the other
+// targets: attribution must fail closed per document (a range-query
+// violation with the cause) instead of killing the whole run (bug sweep:
+// checkRange returned the attribution error, so one out-of-range target
+// turned every `check --range` in a multi-target store red).
+func TestRangeQueryWithForeignRangeFailsClosedPerDoc(t *testing.T) {
+	storeRoot := t.TempDir()
+	alphaRoot := t.TempDir()
+	betaRoot := t.TempDir()
+	if _, err := git.PlainInit(storeRoot, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.PlainInit(alphaRoot, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.PlainInit(betaRoot, false); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(storeRoot, ".vanguard")
+	if err := os.MkdirAll(filepath.Join(store, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wf(t, storeRoot, ".vanguard/vanguard.yaml",
+		fmt.Sprintf("version: 1\ntargets:\n  alpha: %s\n  beta: %s\n", alphaRoot, betaRoot))
+	wf(t, storeRoot, ".vanguard/docs/alpha.md",
+		"---\nid: alpha\nschema: none\ntarget: alpha\nwatches:\n  paths: [\"src/**\"]\n---\n# alpha spec\n")
+	wf(t, storeRoot, ".vanguard/docs/beta.md",
+		"---\nid: beta\nschema: none\ntarget: beta\nwatches:\n  paths: [\"svc/**\"]\n---\n# beta spec\n")
+	wf(t, alphaRoot, "src/a.go", "package a\n")
+	wf(t, betaRoot, "svc/b.go", "package b\n")
+	commitAll(t, storeRoot)
+	commitAll(t, alphaRoot)
+	commitAll(t, betaRoot)
+
+	alphaRepo, err := git.PlainOpen(alphaRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := alphaRepo.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := ref.Hash().String()
+
+	// Commit only in alpha: the range spans alpha's history and no one
+	// else's.
+	wf(t, alphaRoot, "src/a.go", "package a // v2\n")
+	commitAll(t, alphaRoot)
+	ref2, err := alphaRepo.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := ref2.Hash().String()
+
+	e := load(t, store)
+	res, err := e.Check(Selection{Mode: ModeRange, From: from, To: to})
+	if err != nil {
+		t.Fatalf("range run must survive a foreign range on one target: %v", err)
+	}
+	byDoc := map[string]Document{}
+	for i := range res.Envelope.Documents {
+		byDoc[res.Envelope.Documents[i].Doc] = res.Envelope.Documents[i]
+	}
+	if _, ok := byDoc["alpha"]; !ok {
+		t.Fatalf("alpha missing from envelope: %+v", res.Envelope.Documents)
+	}
+	if got := res.Envelope.AffectedInRange; len(got) != 1 || got[0] != "alpha" {
+		t.Fatalf("affected = %v, want [alpha]", got)
+	}
+	if len(byDoc["alpha"].IntroducingCommits) == 0 {
+		t.Fatal("alpha must attribute its own history")
+	}
+	beta, ok := byDoc["beta"]
+	if !ok {
+		t.Fatalf("beta missing from envelope: %+v", res.Envelope.Documents)
+	}
+	if len(beta.Violations) != 1 || beta.Violations[0].Rule != "range-query" {
+		t.Fatalf("beta must carry one range-query violation, got %+v", beta.Violations)
+	}
+	if !strings.Contains(beta.Violations[0].Message, "range history could not be read") {
+		t.Fatalf("violation must name the unreadable history, got %q", beta.Violations[0].Message)
+	}
+}
