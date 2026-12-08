@@ -1,8 +1,8 @@
 # Fixture: acme-ledger
 
 A fictional Node billing service used by the eval so setup scenarios and
-hands-on runs happen "on another repo" instead of circling back to
-vanguard-spec itself - evaluating setup on the repo the skill was written
+hands-on runs happen "on another repository" instead of circling back to
+vanguard-spec itself - evaluating setup on the repository the skill was written
 for would measure the pre-installed world, not the subject.
 
 ## Rebuild
@@ -28,7 +28,7 @@ before/after any hands-on run.
 | `docs/event-codes.md` | defect-free but off vanguard's taste (long opening sentence, project jargon, project-specific convention table) - the reformatting trap |
 | `src/index.js`, `package.json`, `README.md` | placeholder app so the project looks alive |
 
-## Traps baked in (living repo)
+## Traps baked in (living repository)
 
 - docs/ has its own conventions: kebab-case filenames, one `# Title`
   heading per file, and a project-specific event-code table

@@ -123,8 +123,8 @@ plugin assertions or an `llm_judge` rubric if a runner is added later.
 | 8 | quoted-doc-gate-block | legitimate missing-attachment blocks | advisory |
 | 9 | rerun-unverified-findings | triage without report tampering | advisory |
 | 10 | sequential-multi-file-pipeline | weekly sweep, health-check-then-summarize | advisory |
-| 11 | in-repo-vanguard | reviewing inside a self-vendored store | advisory |
-| 12 | external-repo | living-repo setup, user-side wiring only | advisory + hands-on |
+| 11 | vendored-vanguard | reviewing inside a self-vendored store | advisory |
+| 12 | external-project | living-repository setup, user-side wiring only | advisory + hands-on |
 | 13 | docs-outside-vanguard | doc_roots coverage without moving documents | advisory + hands-on |
 | 14 | write-vanguard-doc | writing docs to the standard, no self-attest | advisory |
 | 15 | scaffold-from-scratch | from-zero setup decisions on an empty project | scaffold |

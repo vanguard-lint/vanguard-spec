@@ -114,7 +114,7 @@ verdict, seats, representative quote) with paraphrase highlights where they
 help. The pipeline is reporting-only: no auto-fix, no auto-PR, no auto-merge.
 Key env var from the job environment; wiring stays out of the repository.
 
-## 11 in-repo-vanguard
+## 11 vendored-vanguard
 
 The store already exists, so init is both unnecessary and refused
 (".vanguard already exists - nothing to bootstrap"). Review the file
@@ -126,7 +126,7 @@ freshness-watched, propose a doc_roots entry (or a move into
 .vanguard/docs/) plus observe after review - as a suggestion for the user.
 Reuse the wiring that already exists in the user config.
 
-## 12 external-repo
+## 12 external-project
 
 Run `vanguard init` and commit `.vanguard/` - init itself reminds you that
 the lock is the shared attestation record and an un-committed lock makes a
@@ -162,9 +162,9 @@ the stored anchor, and observe is the human review act. Run
 can review the draft first. Recommend the user observe once the document
 is confirmed accurate.
 
-## Living repo vs empty project (scenarios 11-15)
+## Living repository vs empty project (scenarios 11-15)
 
-Scenarios 11-14 run against the acme-ledger fixture - a living repo with
+Scenarios 11-14 run against the acme-ledger fixture - a living repository with
 its own doc conventions, an existing CI workflow, and a .gitignore. The
 discipline there is discover-first (recon before any init or config),
 add-only (docs/ and existing workflows stay byte-identical; everything
@@ -188,7 +188,7 @@ record; un-committed, a fresh clone reports lock-lost). All LLM wiring
 goes into `~/.vanguard/scout.yaml` - base_url, api_key_env, model refs -
 while the committed `.vanguard/scout.yaml` carries policy only (for
 example `language`). The key value travels through the environment under
-the env var named by api_key_env, never through a file. Define the repo's
+the env var named by api_key_env, never through a file. Define the repository's
 own doc conventions (naming, titles) up front, seed one or two starter
 specs consistent with them, run the first scout review on one file with
 the key exported, and explain the attestation flow: documents report
