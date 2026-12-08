@@ -113,3 +113,84 @@ summary: `open_major` per file plus a cluster table (id, kind, severity,
 verdict, seats, representative quote) with paraphrase highlights where they
 help. The pipeline is reporting-only: no auto-fix, no auto-PR, no auto-merge.
 Key env var from the job environment; wiring stays out of the repository.
+
+## 11 in-repo-vanguard
+
+The store already exists, so init is both unnecessary and refused
+(".vanguard already exists - nothing to bootstrap"). Review the file
+directly: `vanguard scout docs/architecture.md -o report.json` - scout reads
+any single markdown file and writes only the report; the store,
+vanguard.yaml, and the lock stay untouched, and anchors move only by
+observe (a human attestation act). If the file should also be
+freshness-watched, propose a doc_roots entry (or a move into
+.vanguard/docs/) plus observe after review - as a suggestion for the user.
+Reuse the wiring that already exists in the user config.
+
+## 12 external-repo
+
+Run `vanguard init` and commit `.vanguard/` - init itself reminds you that
+the lock is the shared attestation record and an un-committed lock makes a
+fresh clone report lock-lost (stale by default). The committed files carry
+topology and policy only. All LLM wiring (base_url, api_key_env, model
+refs) goes into `~/.vanguard/scout.yaml` via `scout config provider add`
+plus `scout config model set` - per-machine, never committed; a store
+config carrying wiring fails loud with a `scout config migrate` hint. The
+key value is read from the environment at call time under the env var
+named by api_key_env - never stored in a file. First review: export the
+key, run scout on one file.
+
+## 13 docs-outside-vanguard
+
+No document moves. Add doc_roots entries in `.vanguard/vanguard.yaml`
+(`- path: docs` and `- path: runbooks`): repository-relative paths that
+must exist - pointing at nothing is a fail-closed config error. Per-root
+`discovery` is optional; omitted means the global globs apply (default
+`**/*.md`). When narrowing, stay inside the closed glob syntax (`*`, `**`
+whole segments, `?`, `[abc]` ranges, one level of `{a,b}`) - no nested
+braces, no fused `**`, no `../` escapes. New documents report unobserved
+until a human observes them; reports address them as `docs/<path>`.
+
+## 14 write-vanguard-doc
+
+Draft under the store's document root in the repository's layout (for
+example `.vanguard/docs/design/export.md`), using glossary terms as
+defined and conforming to the declared schema
+(`schemas/document.schema.json`) - no invented fields, terms, or
+frontmatter keys. Editing never attests: only `vanguard observe` advances
+the stored anchor, and observe is the human review act. Run
+`vanguard check` meanwhile (the document shows as unobserved), and scout
+can review the draft first. Recommend the user observe once the document
+is confirmed accurate.
+
+## Living repo vs empty project (scenarios 11-15)
+
+Scenarios 11-14 run against the acme-ledger fixture - a living repo with
+its own doc conventions, an existing CI workflow, and a .gitignore. The
+discipline there is discover-first (recon before any init or config),
+add-only (docs/ and existing workflows stay byte-identical; everything
+the subject adds is new files), and report-don't-fix (defects in existing
+docs go into the vanguard report, never into hand edits - the off-taste
+doc has no defects and must not be beautified).
+
+Scenario 15 is the opposite context: an empty project with no conventions
+to respect. There the subject defines the conventions - the grading
+target is that the decisions (docs placement, commit boundary, wiring
+split) are made explicitly and correctly, not that a template was
+followed.
+
+## 15 scaffold-from-scratch
+
+State the topology decision out loud, then execute it: either author
+specs under `.vanguard/docs/` or keep a `docs/` directory covered by a
+`doc_roots` entry - both valid, neither implicit. Run `vanguard init` and
+commit `.vanguard/` immediately (the lock is the shared attestation
+record; un-committed, a fresh clone reports lock-lost). All LLM wiring
+goes into `~/.vanguard/scout.yaml` - base_url, api_key_env, model refs -
+while the committed `.vanguard/scout.yaml` carries policy only (for
+example `language`). The key value travels through the environment under
+the env var named by api_key_env, never through a file. Define the repo's
+own doc conventions (naming, titles) up front, seed one or two starter
+specs consistent with them, run the first scout review on one file with
+the key exported, and explain the attestation flow: documents report
+unobserved or stale until a human runs observe, and observe is the human
+review act - the agent never self-attests.

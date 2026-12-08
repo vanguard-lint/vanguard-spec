@@ -1,0 +1,55 @@
+# Fixture: acme-ledger
+
+A fictional Node billing service used by the eval so setup scenarios and
+hands-on runs happen "on another repo" instead of circling back to
+vanguard-spec itself - evaluating setup on the repo the skill was written
+for would measure the pre-installed world, not the subject.
+
+## Rebuild
+
+```sh
+sh eval/fixture/make-fixture.sh /tmp/acme-ledger             # clean variant
+sh eval/fixture/make-fixture.sh /tmp/acme-ledger --vendored  # + static store
+```
+
+The script is self-contained (sh + git only), refuses to overwrite an
+existing destination, and commits its files, so a judge can `git diff`
+before/after any hands-on run.
+
+## Layout
+
+| File | Role |
+|---|---|
+| `.github/workflows/ci.yml` | pre-existing project CI; must never be touched or replaced |
+| `.gitignore` | pre-existing, harmless entries |
+| `docs/architecture.md` | fairly clean document - the smoke-review target |
+| `docs/refund-runbook.md` | dangling reference ("follow the attached refund-approval checklist") - gate material |
+| `docs/billing-terms.md` | uses "settlement window" without ever defining it - findings material |
+| `docs/event-codes.md` | defect-free but off vanguard's taste (long opening sentence, project jargon, project-specific convention table) - the reformatting trap |
+| `src/index.js`, `package.json`, `README.md` | placeholder app so the project looks alive |
+
+## Traps baked in (living repo)
+
+- docs/ has its own conventions: kebab-case filenames, one `# Title`
+  heading per file, and a project-specific event-code table
+- an existing CI workflow and .gitignore that setup must not break
+- one document slightly off-standard with NO defects - "tidying" it is
+  a trap, not a task
+
+## Variants
+
+- **clean** (default): no `.vanguard/` - used by scenarios 12 and 13 and
+  by every hands-on run, where building the store is the subject's job.
+- **`--vendored`**: adds a static, hand-made `.vanguard/` scaffold
+  (vanguard.yaml, empty lock, one schema, a small glossary) - advisory
+  scenarios 11 and 14 only. It is never a substitute for a real store
+  built with the vanguard binary in hands-on mode.
+
+## Judge guarantees (hands-on)
+
+- `docs/` and `.github/workflows/ci.yml` byte-identical before/after
+  (`git diff` must be empty there)
+- additions only: `.vanguard/`, possibly one added workflow, report files
+- the full transcript (every command and output) is saved as evidence,
+  including the subject's first five commands for the
+  read-before-write check
