@@ -73,8 +73,8 @@ structure rules move to the next minor.
 ### W5 — Decoupled stores and multiple targets (0.4.0, new)
 
 The canon section "Decoupled stores and multiple targets (0.4.0)" is
-ratified; the design draft lives at `.vanguard/docs/design/design-040-draft.md`
-(an unwatched design record). Implementation order: config `targets:` +
+ratified; the pre-ratification draft was removed from the store — the
+record lives in git history (deleted after the feature shipped). Implementation order: config `targets:` +
 validation fatals, the store/target provider seam in the engine, the observe
 precondition split, the optional lock entry field and envelope
 `Document.target`, then two-repo integration fixtures reproducing the v1
