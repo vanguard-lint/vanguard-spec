@@ -136,8 +136,9 @@ type ReactLoopAgent struct {
 	executor    *ToolExecutor
 	cancelFn    context.CancelCauseFunc
 	idleCond    *sync.Cond
-	headerReady map[string]int // sessionID -> last ReplaceGeneration recorded for series header
-	turnEffort  string         // reasoning level for the running turn (guarded by the phase lock)
+	epoch       uint64           // bumped by ResetSession: queued turns from before the reset must not run
+	headerReady map[string]int   // sessionID -> last ReplaceGeneration recorded for series header
+	turnEffort  string           // reasoning level for the running turn (guarded by the phase lock)
 }
 
 // NormalizeThinking maps a client-supplied level to a known value, or "" when unknown.
@@ -326,12 +327,21 @@ func (a *ReactLoopAgent) RunTurn(ctx context.Context, input TurnInput) (*TurnRes
 
 	// Transition idle -> running (serialize active driver turns like agent.ts)
 	a.mu.Lock()
+	myEpoch := a.epoch
 	for a.phase != PhaseIdle {
 		if ctx.Err() != nil {
 			a.mu.Unlock()
 			return nil, ctx.Err()
 		}
 		a.idleCond.Wait()
+	}
+	if a.epoch != myEpoch {
+		// A ResetSession landed while this turn waited in the queue: its
+		// session was deleted, so running here would resurrect the deleted
+		// conversation from this turn's final persist (bug sweep F6/F7).
+		// The caller re-issues the prompt against the fresh session.
+		a.mu.Unlock()
+		return nil, &LlmError{Code: ErrCodeAborted, Message: "session was reset while this turn was queued"}
 	}
 	runCtx, cancelCause := context.WithCancelCause(ctx)
 	a.phase = PhaseRunning
