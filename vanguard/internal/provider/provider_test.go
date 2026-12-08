@@ -161,6 +161,35 @@ func TestDirtyDetection(t *testing.T) {
 	}
 }
 
+// A committed file deleted from the worktree must read as churn, not as an
+// IO failure: FileStatus rides the same byte-comparison helper and used to
+// surface the ENOENT as a fatal "unreadable" during observe (bug sweep F3
+// fixed Dirty; the same pattern lived here).
+func TestFileStatusReportsDeletedCommittedFile(t *testing.T) {
+	root, _ := initRepo(t)
+	p := openGit(t, root)
+	write(t, root, "docs/watched.md", "# watched\n")
+	commitAll(t, p, "add watched doc")
+	p = openGit(t, root)
+
+	status, err := p.FileStatus("docs/watched.md")
+	if err != nil || status != "clean" {
+		t.Fatalf("committed clean file: %q %v", status, err)
+	}
+
+	if err := os.Remove(filepath.Join(root, "docs", "watched.md")); err != nil {
+		t.Fatal(err)
+	}
+	p = openGit(t, root) // new run snapshot after external churn
+	status, err = p.FileStatus("docs/watched.md")
+	if err != nil {
+		t.Fatalf("deleted committed file must not be an io failure: %v", err)
+	}
+	if status == "clean" {
+		t.Fatalf("deleted committed file must not read clean: %q", status)
+	}
+}
+
 func TestAnchorReachable(t *testing.T) {
 	root, c1 := initRepo(t)
 	p := openGit(t, root)

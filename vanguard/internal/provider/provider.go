@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -431,6 +432,13 @@ func (g *GitProvider) worktreeMatchesHead(path string) (equal, missing bool, err
 	}
 	local, err := os.ReadFile(filepath.Join(g.root, filepath.FromSlash(path)))
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// Committed at HEAD but gone from the worktree: deleted churn,
+			// not an IO failure (same pattern as Dirty's deleted handling).
+			// Reporting the read error here failed observe with a fatal
+			// "unreadable" instead of the real "document deleted" state.
+			return false, false, nil
+		}
 		return false, false, err
 	}
 	return hashnorm.Sum(local) == hashnorm.Sum(blob), false, nil
