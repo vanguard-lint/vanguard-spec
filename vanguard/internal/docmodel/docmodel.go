@@ -433,6 +433,13 @@ func rejectYAMLTricks(n *yaml.Node) error {
 	if n.Anchor != "" {
 		return fmt.Errorf("frontmatter: YAML anchors are rejected — declare the value inline")
 	}
+	// A merge key with an inline map carries no alias or anchor, so the
+	// checks above pass it through while the decoder silently merges its
+	// fields into the mapping — a construct declared fatal must not slip
+	// through (same pattern as the store config's rejectAnchors).
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!merge" {
+		return fmt.Errorf("frontmatter: YAML merge keys are rejected — declare the keys inline")
+	}
 	for _, c := range n.Content {
 		if err := rejectYAMLTricks(c); err != nil {
 			return err

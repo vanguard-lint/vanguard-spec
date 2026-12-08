@@ -155,6 +155,21 @@ func TestAnchorAndAliasInFrontmatterRejected(t *testing.T) {
 	}
 }
 
+// A merge key with an inline map carries no alias or anchor: without the
+// merge check it silently merged its fields into the mapping — a construct
+// declared fatal must not slip through.
+func TestMergeKeyInFrontmatterRejected(t *testing.T) {
+	root := t.TempDir()
+	writeDoc(t, root, "m.md", "---\n<<: {id: merged, schema: document}\n---\nbody")
+	if _, _, err := Discover(root, []string{"**/*.md"}, map[string]string{"md": "markdown"}); err == nil {
+		t.Fatal("merge keys must be fatal")
+	}
+	writeDoc(t, root, "n.md", "---\nid: nested\nwatches:\n  <<: {paths: [\"x/**\"]}\n---\nbody")
+	if _, _, err := Discover(root, []string{"**/*.md"}, map[string]string{"md": "markdown"}); err == nil {
+		t.Fatal("nested merge keys must be fatal")
+	}
+}
+
 func TestBOMTolerated(t *testing.T) {
 	root := t.TempDir()
 	writeDoc(t, root, "bom.md", "\xEF\xBB\xBF---\nid: bom-doc\n---\nbody")
