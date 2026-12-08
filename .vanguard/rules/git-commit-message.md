@@ -28,7 +28,8 @@ refs:      # optional
     `opencode`, `deepseek`, or the adapter's folder name.
   - **Component-local**: `skill`, `agent`, `command`, `rule`, `spec`,
     `resource`, `test`, `infra`, `site`, `website`, `readme`, `engine`
-    (the Go module under `vanguard/`).
+    (the Go module under `vanguard/`), `scout` (the council review
+    engine and its store config).
   - A change spanning 2+ harnesses takes **no scope** and lists affected
     harnesses under `change:` in the body.
 
