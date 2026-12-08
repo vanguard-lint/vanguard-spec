@@ -280,3 +280,15 @@ func TestFencedHeadingDoesNotViolateMaxDepth(t *testing.T) {
 	body := doc("# t\n\n```sh\n# a commented line, not a heading\n```\n\n### real\n")
 	assertRules(t, rules(vmd("f.md", body, p)), []string{"structure_max_depth"})
 }
+
+// A "## " line inside YAML frontmatter is a comment, not a section: the
+// required section must still be reported missing, and the same heading in
+// the body is a real one (bug sweep F4 - required_sections passed on a
+// frontmatter comment before the frontmatter skip).
+func TestFrontmatterCommentIsNotASection(t *testing.T) {
+	p := &Profile{RequiredSections: []string{"Overview"}}
+	body := doc("---\ntitle: spec\n## Overview\n---\n\n# Body\n")
+	assertRules(t, rules(vmd("f.md", body, p)), []string{"structure_missing_section"})
+	real := doc("---\ntitle: spec\n---\n\n## Overview\n")
+	assertRules(t, rules(vmd("f.md", real, p)), nil)
+}
