@@ -20,14 +20,17 @@ shared by every document of that run (canon: "Memoization within a run",
 extended by "History questions are cached per answer, not per document");
 per-candidate confirms stay live. Dirty detection is
 two-phase and spawns no process: go-git's worktree status supplies
-candidates only, each confirmed by normalized byte-compare against the
-HEAD blob — the git CLI is never consulted.
+candidates only; untracked and deleted candidates are churn outright, and
+each remaining candidate is confirmed by normalized byte-compare against
+the HEAD blob — the git CLI is never consulted.
 
 ## Interface
 
-- `Provider` - GitMode, HEAD, ScopeHash, ScopeHashAt, Snapshot, Dirty,
-  AnchorReachable, RecoveredAnchor, Attribution, ChangedPathsBetween,
-  FileStatus, HeadState [provider.go:Provider].
+- `Provider` - GitMode, HEAD, ScopeHash, Snapshot, Dirty, AnchorReachable,
+  RecoveredAnchor, Attribution, ChangedPathsBetween, FileStatus
+  [provider.go:Provider]; `ScopeHashAt` and `HeadState` are GitProvider
+  methods off the interface — the engine reaches HeadState through a type
+  assertion [provider.go:ScopeHashAt, provider.go:GitProvider.HeadState].
 - `OpenGit(root, storeDir)` — roots exactly at root, no upward detection; a
   parent's unrelated repository must never serve as the target
   [provider.go:OpenGit].
@@ -35,12 +38,15 @@ HEAD blob — the git CLI is never consulted.
   repository-wide), combined via `scope.Combine` [provider.go:GitProvider.ScopeHash].
 - `Dirty(globs)` — uncommitted churn inside the globs plus advisory
   warnings, sorted, store paths excluded; the candidate scan is captured
-  once per run and filtered per call, while each candidate is confirmed
-  live by comparing worktree bytes against the HEAD blob over the
-  hashnorm pipeline, so `core.autocrlf` renormalization cannot report
-  phantom churn [provider.go:GitProvider.Dirty].
+  once per run and filtered per call. Untracked and deleted candidates are
+  churn outright — a deleted file has no worktree bytes to compare; every
+  other candidate is confirmed live by comparing worktree bytes against
+  the HEAD blob over the hashnorm pipeline, so `core.autocrlf`
+  renormalization cannot report phantom churn [provider.go:GitProvider.Dirty].
 - `HeadState()` — HEAD detachment and whether a merge or rebase is in
-  progress, from the `.git` markers, no process spawn
+  progress, from the `.git` state markers (a linked worktree's `.git` file
+  is followed to the real gitdir), no process spawn; a repository whose
+  HEAD cannot be read is an error, and observe refuses on it
   [provider.go:GitProvider.HeadState].
 - `AnchorReachable(anchor)` — ancestor-of-HEAD walk with a visited set;
   the answer is a pure function of (anchor, frozen HEAD), so it is decided
@@ -74,10 +80,11 @@ HEAD blob — the git CLI is never consulted.
   and every candidate is confirmed by a normalized compare against the HEAD
   blob [provider.go:GitProvider.Dirty]; `internal/check` enforces the same
   rule with a containment test.
-- Untracked files have no HEAD blob and are dirty outright; a blobless
+- Untracked and deleted files are churn outright — an untracked file has no
+  HEAD blob and a deleted one has no worktree bytes to compare; a blobless
   clone that lacks the blob is the loud case — the file reports dirty and a
   warning carries the hint, never silence
-  [provider.go:worktreeMatchesHead].
+  [provider.go:GitProvider.Dirty, provider.go:worktreeMatchesHead].
 - The store directory is filtered out of the enumerated and repository-wide
   hash strategies, the walk, dirty detection, and attribution; with
   `doc_roots` (0.4.2) every discovered document path is filtered the same
@@ -89,12 +96,13 @@ HEAD blob — the git CLI is never consulted.
   exclusion set is empty and the level-1 and tree-OID paths are untouched
   [provider.go:GitProvider.ScopeHash].
 - Unborn repositories report HEAD as `""`, not an error [provider.go:HEAD].
-- A missing subtree falls back to the deterministic empty-tree OID
-  [provider.go:subtreeOID].
+- A missing subtree falls back to the deterministic empty-tree OID; when the
+  path is a single file at HEAD, the blob OID is hashed instead, so a file
+  watch stays content-sensitive [provider.go:subtreeOID].
 - Unreadable commits (shallow history) read as not-reachable, not errors
   [provider.go:AnchorReachable].
-- Unresolvable refs in range mode are explicit usage errors
-  [provider.go:resolveRef].
+- Unresolvable refs in range mode are explicit errors naming the ref and
+  the fix [provider.go:resolveRef].
 
 ## Side effects
 
