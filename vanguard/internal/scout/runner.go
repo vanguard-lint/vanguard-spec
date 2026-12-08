@@ -206,12 +206,16 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 		SystemPrompt: system,
 		Prompt:       user,
 	})
+	if result != nil {
+		// Account first: a failed turn (rate limit, mid-stream abort) still
+		// consumed tokens — executeTurn reports the running totals on its
+		// error paths, and skipping them silently skewed the per-seat report.
+		c.addUsage(tag, int64(result.Usage.InputTokens), int64(result.Usage.OutputTokens))
+	}
 	if err != nil {
 		return "", fmt.Errorf("model call %s: %w", ref.String(), err)
 	}
-	if result != nil {
-		c.addUsage(tag, int64(result.Usage.InputTokens), int64(result.Usage.OutputTokens))
-	} else {
+	if result == nil {
 		return "", fmt.Errorf("model call %s returned no result", ref.String())
 	}
 	answer := strings.TrimSpace(result.Answer)
