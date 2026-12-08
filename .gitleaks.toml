@@ -26,10 +26,6 @@ regexes = [
   # documentation / fixture addresses: RFC 5737 TEST-NET, resolver, tutorial IP
   '''^(?:1\.2\.3\.4|8\.8\.(?:8\.8|4\.4)|93\.184\.216\.34|192\.0\.2\.\d{1,3}|198\.51\.100\.\d{1,3}|203\.0\.113\.\d{1,3})$''',
 ]
-[[rules.allowlists]]
-regexTarget = "line"
-description = "version pins like v1.2.3.4 and semantic versions are not IPs"
-regexes = ['''[a-z-]+\d*\.\d+\.\d+\.\d+\b''']
 
 [[rules]]
 id = "rfc1918-ipv4"
