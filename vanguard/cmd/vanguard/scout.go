@@ -373,7 +373,9 @@ func parentDir(p string) string {
 
 // emitScout prints and optionally saves the review output, then exits with
 // the design contract code (3 when open MAJOR clusters exist). Saving never
-// swallows the exit code: CI reads the process status, not just the file.
+// swallows the exit code: CI reads the process status, not just the file —
+// and a failed save must not mask the verdict either, so the contract code
+// wins and the save failure rides the report's error list plus stderr.
 func emitScout(rep *scout.RunReport, proposals []scout.FixProposal, format, output string) error {
 	var saved []byte
 	switch format {
@@ -396,13 +398,33 @@ func emitScout(rep *scout.RunReport, proposals []scout.FixProposal, format, outp
 	default:
 		return fmt.Errorf("unknown format %q (use text or json)", format)
 	}
+	var saveErr error
 	if output != "" {
-		if err := os.WriteFile(output, saved, 0o644); err != nil {
-			return err
-		}
+		saveErr = os.WriteFile(output, saved, 0o644)
 	}
-	if code := scout.ExitCode(rep); code != 0 {
+	code, err := scoutExitDecision(rep, saveErr)
+	if code != 0 {
 		os.Exit(code)
 	}
-	return nil
+	return err
+}
+
+// scoutExitDecision decides the process exit for a finished review whose
+// report save may also have failed. The review's own contract wins: an
+// execution failure (4) or an open MAJOR cluster (3) must surface even when
+// -o could not be written (bug sweep: the WriteFile error returned first,
+// so every failed save exited 4 and CI lost the MAJOR verdict). A clean
+// review keeps the pre-existing behavior: the failed save is the run's
+// error and the caller exits 4.
+func scoutExitDecision(rep *scout.RunReport, saveErr error) (int, error) {
+	code := scout.ExitCode(rep)
+	if code == 0 {
+		return 0, saveErr
+	}
+	if saveErr != nil {
+		note := fmt.Sprintf("saving the report failed: %v", saveErr)
+		rep.Errors = append(rep.Errors, note)
+		_, _ = fmt.Fprintln(os.Stderr, "Warning:", note)
+	}
+	return code, nil
 }
