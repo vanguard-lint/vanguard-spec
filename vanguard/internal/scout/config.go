@@ -358,7 +358,7 @@ func (c *Config) JudgeRef() (ModelRef, error) {
 func (c *Config) SetSeatModel(seat string, ref ModelRef) error {
 	switch SeatName(seat) {
 	case SeatImplementer, SeatCutter, SeatClarity, SeatConsistency,
-		SeatCompleteness, SeatLoophole, SeatEconomy, SeatJudge:
+		SeatCompleteness, SeatLoophole, SeatEconomy, SeatComprehension, SeatJudge:
 	default:
 		return fmt.Errorf("unknown seat %q (roster: %s, judge)", seat, strings.Join(seatNames(), ", "))
 	}
@@ -375,7 +375,7 @@ func (c *Config) SetSeatModel(seat string, ref ModelRef) error {
 func (c *Config) AddSeatModel(seat string, ref ModelRef) error {
 	switch SeatName(seat) {
 	case SeatImplementer, SeatCutter, SeatClarity, SeatConsistency,
-		SeatCompleteness, SeatLoophole, SeatEconomy:
+		SeatCompleteness, SeatLoophole, SeatEconomy, SeatComprehension:
 	default:
 		if SeatName(seat) == SeatJudge {
 			return fmt.Errorf("the judge is a single anonymous seat — assign it with: vanguard scout config model set judge %s", ref.String())
@@ -397,7 +397,8 @@ func (c *Config) AddSeatModel(seat string, ref ModelRef) error {
 // seatNames renders the roster for error messages.
 func seatNames() []string {
 	return []string{string(SeatImplementer), string(SeatCutter), string(SeatClarity),
-		string(SeatConsistency), string(SeatCompleteness), string(SeatLoophole), string(SeatEconomy)}
+		string(SeatConsistency), string(SeatCompleteness), string(SeatLoophole),
+		string(SeatEconomy), string(SeatComprehension)}
 }
 
 // Provider returns the named provider.

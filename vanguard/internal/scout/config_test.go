@@ -177,6 +177,21 @@ func TestConfigValidateFailures(t *testing.T) {
 	}
 }
 
+// The comprehension seat runs in every review, so the CLI must be able to
+// staff it like any other seat.
+func TestSeatModelApiCoversComprehensionSeat(t *testing.T) {
+	cfg := scoutTestConfig("https://example.test")
+	if err := cfg.SetSeatModel(string(SeatComprehension), ModelRef{Provider: "mock", Model: "m2"}); err != nil {
+		t.Fatalf("SetSeatModel comprehension: %v", err)
+	}
+	if err := cfg.AddSeatModel(string(SeatComprehension), ModelRef{Provider: "mock", Model: "m1"}); err != nil {
+		t.Fatalf("AddSeatModel comprehension: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate with a staffed comprehension seat: %v", err)
+	}
+}
+
 func TestRefForFallback(t *testing.T) {
 	cfg := scoutTestConfig("https://example.test")
 	ref, err := cfg.RefFor(SeatClarity) // unassigned → primary (first provider model)
