@@ -1,6 +1,7 @@
 package scout
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ const (
 	CheckSecrets  = "secrets"
 	CheckEncoding = "encoding"
 	CheckMojibake = "mojibake"
+	CheckMarkdown = "markdown"
 )
 
 // mojibakePatterns detect UTF-8 text that was double-encoded through a
@@ -76,10 +78,10 @@ type LintResult struct {
 	LineCount int
 }
 
-// RunLint executes the mechanical checks: encoding and mojibake. Lines
-// inside code fences are quoted examples, not the artifact's own voice
-// (found while dogfooding: the design doc quoting gate patterns as examples
-// flagged itself).
+// RunLint executes the mechanical checks: encoding, mojibake, and markdown
+// structure. Lines inside code fences are quoted examples, not the
+// artifact's own voice (found while dogfooding: the design doc quoting gate
+// patterns as examples flagged itself).
 func RunLint(artifact string) *LintResult {
 	res := &LintResult{}
 	artifact = strings.ReplaceAll(artifact, "\r\n", "\n") // CRLF is noise, not content
@@ -88,6 +90,7 @@ func RunLint(artifact string) *LintResult {
 	fenced := fencedLines(lines)
 
 	res.Hits = append(res.Hits, encodingHits(artifact)...)
+	res.Hits = append(res.Hits, markdownHits(lines, fenced)...)
 
 	for i, line := range lines {
 		if fenced[i] {
@@ -102,6 +105,111 @@ func RunLint(artifact string) *LintResult {
 		}
 	}
 	return res
+}
+
+// unclosedFence returns the 0-based line of the last ``` fence that is
+// opened and never closed, or -1. It uses the same fence rule as
+// fencedLines, so the fence skip and this check cannot disagree.
+func unclosedFence(lines []string) int {
+	open := -1
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			if open >= 0 {
+				open = -1
+			} else {
+				open = i
+			}
+		}
+	}
+	return open
+}
+
+// stripInlineCode removes `...` spans so pipes inside inline code (e.g.
+// `a|b`) do not count as cell separators. Runs byte-wise: backtick and pipe
+// are ASCII and cannot appear inside multi-byte UTF-8 sequences.
+func stripInlineCode(s string) string {
+	var b strings.Builder
+	inCode := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			inCode = !inCode
+			continue
+		}
+		if !inCode {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+// tableCells counts GFM cells in a table row: one optional leading and
+// trailing pipe, escaped `\|` and pipes inside inline code spans are cell
+// content, not separators.
+func tableCells(line string) int {
+	s := stripInlineCode(strings.TrimSpace(line))
+	s = strings.ReplaceAll(s, `\|`, ",")
+	s = strings.TrimPrefix(s, "|")
+	s = strings.TrimSuffix(s, "|")
+	if s == "" {
+		return 0
+	}
+	return len(strings.Split(s, "|"))
+}
+
+// isTableDelimiter reports whether a line is a GFM table delimiter row:
+// every cell is only dashes and optional alignment colons.
+func isTableDelimiter(line string) bool {
+	s := stripInlineCode(strings.TrimSpace(line))
+	s = strings.ReplaceAll(s, `\|`, "-")
+	if s == "" || !strings.Contains(s, "-") {
+		return false
+	}
+	s = strings.TrimPrefix(s, "|")
+	s = strings.TrimSuffix(s, "|")
+	for _, cell := range strings.Split(s, "|") {
+		c := strings.TrimSpace(cell)
+		if c == "" {
+			return false
+		}
+		for _, r := range c {
+			if r != '-' && r != ':' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// markdownHits are the structural markdown checks: an unclosed fence
+// (everything after it renders as code) and table rows whose cell count
+// differs from their header (the table renders mangled).
+func markdownHits(lines []string, fenced []bool) []LintHit {
+	var hits []LintHit
+	if open := unclosedFence(lines); open >= 0 {
+		hits = append(hits, LintHit{Gate: CheckMarkdown, Line: open + 1, Rule: "markdown_unclosed_fence",
+			Severity: SeverityInfo,
+			Detail:   "code fence opened here is never closed; everything after it renders as code"})
+	}
+	for i := 0; i < len(lines)-1; i++ {
+		if fenced[i] || fenced[i+1] {
+			continue
+		}
+		if !strings.Contains(lines[i], "|") || !isTableDelimiter(lines[i+1]) {
+			continue
+		}
+		header, want := i+1, tableCells(lines[i])
+		for j := i + 2; j < len(lines); j++ {
+			if fenced[j] || strings.TrimSpace(lines[j]) == "" || !strings.Contains(lines[j], "|") {
+				break
+			}
+			if got := tableCells(lines[j]); got != want {
+				hits = append(hits, LintHit{Gate: CheckMarkdown, Line: j + 1, Rule: "markdown_broken_table",
+					Severity: SeverityInfo,
+					Detail:   fmt.Sprintf("table row has %d cells, header (line %d) has %d; the table renders mangled", got, header, want)})
+			}
+		}
+	}
+	return hits
 }
 
 // fencedLines marks lines inside ``` code fences (the fence markers
