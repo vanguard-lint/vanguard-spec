@@ -85,6 +85,17 @@ func containsSeat(seats []string, s string) bool {
 	return false
 }
 
+// absenceKind reports kinds whose claim is about what the artifact does not
+// contain. A quote cannot disprove an absence: the judge has no falsifier
+// inside the artifact, so its review cannot genuinely confirm the claim — it
+// can only launder one seat's speculation into a verdict (the clean-control
+// runs confirmed 1-3 such claims per trio across rc.5-rc.7). Absence claims
+// therefore reach the judge only when two or more seats independently raised
+// the same gap, or through mechanical evidence.
+func absenceKind(k ErrorKind) bool {
+	return k == KindMissingConstraint || k == KindUnaskedGap
+}
+
 // closeVerdicts applies the chairman verdict table (design §6):
 //   - mechanical evidence (code gates only, by construction) always confirms;
 //   - every MAJOR cluster goes to a parallel judge call, regardless of seat
@@ -108,6 +119,9 @@ func (c *modelCaller) closeVerdicts(ctx context.Context, artifact string, cluste
 		case cl.Evidence.Rank() >= EvidenceMechanical.Rank():
 			cl.Verdict = VerdictConfirmed
 			cl.ClosingRule = "mechanical evidence (code gate)"
+		case cl.Severity == SeverityMajor && absenceKind(cl.Kind) && len(cl.Seats) < 2:
+			cl.Verdict = VerdictUnverifiedSuspicion
+			cl.ClosingRule = "single seat, uncorroborated absence claim; judge skipped"
 		case cl.Severity == SeverityMajor:
 			targets = append(targets, cl)
 		case len(cl.Seats) >= 2:

@@ -343,3 +343,51 @@ func TestRetryDelayHonorsResetWindow(t *testing.T) {
 		t.Fatalf("plain errors keep the base delay, got %s", got)
 	}
 }
+
+// confirmedJudgeMock answers every judge call with CONFIRMED on the first
+// attempt; requests are counted.
+func confirmedJudgeMock(t *testing.T, calls *int) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*calls++
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{"co" + "ntent": `{"verdict":"CONFIRMED","rationale":"quote matches"}`}, ""))
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{}, "stop"))
+		_, _ = fmt.Fprint(w, "data: [DO"+"NE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// A single seat's absence claim is speculation: the artifact contains no
+// falsifier for it, so a judge review cannot genuinely confirm the claim.
+// Only a corroborated absence (2+ seats) reaches the judge; a lone seat's
+// MISSING_CONSTRAINT or UNASKED_GAP stays UNVERIFIED_SUSPICION with the
+// reason recorded, and consumes no judge call.
+func TestUncorroboratedAbsenceSkipsJudge(t *testing.T) {
+	t.Setenv("SCOUT_TEST_KEY", "test-key")
+	calls := 0
+	baseURL := confirmedJudgeMock(t, &calls)
+	cfg := scoutTestConfig(baseURL)
+	cfg.defaults()
+	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
+	clusters := []Cluster{
+		{Kind: KindMissingConstraint, Severity: SeverityMajor, Evidence: EvidenceQuoted, Span: LineSpan{1, 1}, Seats: []string{"completeness"}},
+		{Kind: KindUnaskedGap, Severity: SeverityMajor, Evidence: EvidenceQuoted, Span: LineSpan{2, 2}, Seats: []string{"completeness"}},
+		{Kind: KindMissingConstraint, Severity: SeverityMajor, Evidence: EvidenceQuoted, Span: LineSpan{3, 3}, Seats: []string{"completeness", "economy"}},
+		{Kind: KindAmbiguous, Severity: SeverityMajor, Evidence: EvidenceQuoted, Span: LineSpan{4, 4}, Seats: []string{"clarity"}},
+		{Kind: KindUntestable, Severity: SeverityMajor, Evidence: EvidenceQuoted, Span: LineSpan{5, 5}, Seats: []string{"completeness"}},
+	}
+	caller.closeVerdicts(context.Background(), "x\n", clusters, nil)
+	for i, want := range []Verdict{VerdictUnverifiedSuspicion, VerdictUnverifiedSuspicion, VerdictConfirmed, VerdictConfirmed, VerdictConfirmed} {
+		if clusters[i].Verdict != want {
+			t.Fatalf("cluster %d (%s): verdict %s, want %s (%s)", i, clusters[i].Kind, clusters[i].Verdict, want, clusters[i].ClosingRule)
+		}
+	}
+	if s := clusters[0].ClosingRule; s != "single seat, uncorroborated absence claim; judge skipped" {
+		t.Fatalf("closing rule for lone absence claim: %q", s)
+	}
+	if calls != 3 {
+		t.Fatalf("expected judge calls only for corroborated absence + non-absence kinds, got %d", calls)
+	}
+}
