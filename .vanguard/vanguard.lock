@@ -2,11 +2,11 @@
   "version": 1,
   "docs": {
     "check-engine": {
-      "anchor": "4191abc2d6241a4660273ce4cfab54cf51a01abb",
-      "observed_at": "2026-12-08T10:38:50Z",
-      "scope_tree_hash": "sha256v2:09cfc35fc36e3f390db6bd57a0f25d7f734bff8fc51feb921674d8f17c2a7c28",
+      "anchor": "bc05b040fe39ff5718259545555fceca4005a930",
+      "observed_at": "2026-12-08T12:14:24Z",
+      "scope_tree_hash": "sha256v2:2fbde477eb94410c94276767d404c9262645ab590a5fe04cae70cd568054eb19",
       "scope_file_count": 15,
-      "content_hash": "sha256:8d7b3bb6e0690fceca2dd952ac4d1911779e0a7b2165012e11165072578a8af3"
+      "content_hash": "sha256:ce645bba3d95b55b498d0512b26481bd6184b1378c2bb95de23bab19423764cb"
     },
     "code-of-conduct": {
       "anchor": "79496bcbbe2ae2c68cab14554a80a25837ff94a8",
@@ -23,11 +23,11 @@
       "content_hash": "sha256:8ae19b5ae7a1440c3dfc7c957494f396acb476580b6aecdee387329e66a8e4da"
     },
     "config": {
-      "anchor": "c238ce8cf4d8b78bb87170f88e6789e36d80f1fb",
-      "observed_at": "2026-11-28T14:40:59Z",
-      "scope_tree_hash": "sha256v2:07c613bfcfbabc4a71d8e8c069b53e2e398a09426e85e13884a2cf5c0dccab3e",
+      "anchor": "bc05b040fe39ff5718259545555fceca4005a930",
+      "observed_at": "2026-12-08T12:14:25Z",
+      "scope_tree_hash": "sha256v2:a943eb90701b24306e3e7682445b39f67ea98c751f6a9ced8dfce44e2d01ca30",
       "scope_file_count": 2,
-      "content_hash": "sha256:df5758724e50bb1592b3a027288526ccf0fc4c4dd33a43f5fde4d0b7c3b7efe4"
+      "content_hash": "sha256:75b693c33f8d26f137ae49ada946b0cd79e35b785cb21aff9b959dfe21aa82a2"
     },
     "contributing": {
       "anchor": "79496bcbbe2ae2c68cab14554a80a25837ff94a8",
@@ -48,11 +48,11 @@
       "content_hash": "sha256:6500a5e014c3de7437581d7ee83c588c0a2edb2f5c56495f291431823959c3b7"
     },
     "docmodel": {
-      "anchor": "ca8c1eb09c8e535da8a9f426a6b792406cd73345",
-      "observed_at": "2026-12-08T09:23:39Z",
-      "scope_tree_hash": "sha256v2:5dd9a6b131ba79d903e0cb8146a9771258ff4dd54e3ef1e21823108358df5caa",
+      "anchor": "bc05b040fe39ff5718259545555fceca4005a930",
+      "observed_at": "2026-12-08T12:14:26Z",
+      "scope_tree_hash": "sha256v2:dbb84d9f0409974dee214810367f8f09bce76b0440b47de333afdbd2792d6348",
       "scope_file_count": 2,
-      "content_hash": "sha256:91e28fdec14e02ed65a7dbe7a5a43490af6d319a397b41af13e4023cdb8943cd"
+      "content_hash": "sha256:020ca291397ae85562f862f90e59eca931e01389dd226036bfcca6b51bb11d59"
     },
     "duration": {
       "anchor": "ca8c1eb09c8e535da8a9f426a6b792406cd73345",
@@ -90,11 +90,11 @@
       "content_hash": "sha256:e5c4e474700895fe0f942c7ec265f638cd9ee789cafa66a66ce2a55b0dc5cadb"
     },
     "provider": {
-      "anchor": "22fd58d3d5e098a23c306d91ea3007ba01f970b9",
-      "observed_at": "2026-12-08T10:27:24Z",
-      "scope_tree_hash": "sha256v2:96f1227af30529c64b2bcd59373c2d4985dc24c53d9b38f9476f1e6dc0ec68a2",
+      "anchor": "bc05b040fe39ff5718259545555fceca4005a930",
+      "observed_at": "2026-12-08T12:14:24Z",
+      "scope_tree_hash": "sha256v2:e501ac1e15b4f5573307815187235569dc40a0a02d9a82eea32655f9736f8596",
       "scope_file_count": 3,
-      "content_hash": "sha256:4f614428bd814fd5767c017c010698d15989376238fe14a82c1bcf8a77bd8069"
+      "content_hash": "sha256:4e89b527f414384cfb6ae6c43912484a0b1e71fbb721266658ebc7b1556c1649"
     },
     "quality-plan": {
       "anchor": "4191abc2d6241a4660273ce4cfab54cf51a01abb",
@@ -157,9 +157,9 @@
       "content_hash": "sha256:0ac81bda39bfc23c2af9b663b49d5ce28618be2a290a9aaf2bb18825023ff0cb"
     },
     "vanguard-engine": {
-      "anchor": "01ac0cc3d89060c9d748d1868381217c2b8a74f1",
-      "observed_at": "2026-12-08T12:10:37Z",
-      "scope_tree_hash": "sha256v2:fce575e94e1866f9f01a3b0700b1283e27c4ca21599bfa056246ba148c23149d",
+      "anchor": "bc05b040fe39ff5718259545555fceca4005a930",
+      "observed_at": "2026-12-08T12:14:27Z",
+      "scope_tree_hash": "sha256v2:eb5804d386830d0db474c929aafadbc636df294acebf6592a66226312134fa8b",
       "scope_file_count": 86,
       "content_hash": "sha256:5d6b67d0c47a8124d9c68381848b84bced997377e4ec42f8fbcf9da933d64029"
     }
