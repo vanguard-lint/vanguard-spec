@@ -19,8 +19,8 @@ grammar, which additionally accepts sub-hour units.
 ## Interface
 
 - `Parse(s string) (time.Duration, error)` — the declared grammar; rejects
-  negatives, floats, seconds, multi-unit, and case-mismatched units
-  [duration.go:Parse].
+  negatives, floats, seconds, multi-unit, case-mismatched units, and values
+  that overflow time.Duration (~292y) [duration.go:Parse].
 - `ParseTunable(s string) (time.Duration, error)` — `time.ParseDuration` for
   engine tunables (accepts `5m`, `600s`, `2m30s`) [duration.go:ParseTunable].
 
@@ -33,6 +33,10 @@ grammar, which additionally accepts sub-hour units.
   suffix fails [duration.go:Parse].
 - Unit matching is case-sensitive and exact (`1D` and bare `mo` are errors)
   [duration_test.go:TestRejections].
+- A declaration that overflows time.Duration (~292y) fails loud instead of
+  wrapping negative, which downstream reads as "clock disabled"; the guard
+  compares by division because multiplying inside it overflows first
+  [duration.go:Parse].
 
 ## Side effects
 
@@ -41,4 +45,5 @@ None — pure parsing.
 ## Verification
 
 7 parse cases (90d, 24h, 2w, 1mo, 1y, bare 7, invalid minutes), tunable
-cases, and 8 rejections [duration_test.go].
+cases, 8 rejections, and the overflow cases (293y and 2^62d fail loud;
+106751d is the largest legal day count) [duration_test.go].
