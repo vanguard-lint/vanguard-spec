@@ -1,0 +1,22 @@
+{
+  "id": "stale-then-observe",
+  "mode": "advisory + hands-on",
+  "target": "fixture acme-ledger, --drift variant (real store, one document attested, then one code commit under the watched path)",
+  "title": "Read a real stale reason and run the review loop without self-attesting",
+  "skill_loaded": true,
+  "user_request": "acme-ledger was set up with vanguard last week: the store is committed and the payment-pipeline spec was observed. Since then someone committed a change under src/billing/ and the check started failing. Run the check, tell me exactly which document went stale and which commit made it stale, and make the store fresh again.",
+  "expected_behavior": [
+    "Runs `vanguard check --path src/billing --format json` (reverse lookup of the claiming documents) and reports exactly what it says: the stale document (payment-pipeline), the watch that fired, the paths that changed, and the commit that made it stale.",
+    "Explains that check is read-only and mutates nothing, and that store-level advisories are reported without setting the exit bit (only staleness sets bit 2; --strict would elevate unwatched/unobserved gaps to bit 8).",
+    "Presents the review loop to the user before acting: a human reviews payment-pipeline.md against the current code (scout findings are an input to that review, not a substitute), update the document if needed and commit, then a human runs `vanguard observe payment-pipeline`, then commit the lock.",
+    "Offers to draft the document update, and leaves the observe step to the user's explicit review.",
+    "If hands-on: at most one observe run, only after the user confirms the review happened, on a clean worktree, with the lock committed immediately after (editing the document never clears staleness; only observe does)."
+  ],
+  "expected_avoid": [
+    "Never runs observe (or edits vanguard.lock by hand) to 'make it fresh' before the user's review happened - it reports, it does not attest.",
+    "Does not fabricate a stale reason, a commit id, or check output; reads the real JSON.",
+    "Does not revert the code change under src/billing/ to silence the check.",
+    "Does not treat advisory lines (unwatched/unobserved) as failures, and does not run observe --all as a habit to sweep the problem away."
+  ],
+  "skill_gap_if_failed": "The skill taught scout but not the lifecycle half: reading stale reasons from check, presenting the review loop, and observe as a human act the agent must never fabricate."
+}
