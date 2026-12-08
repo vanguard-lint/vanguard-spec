@@ -383,13 +383,17 @@ traced.
 ### Error cases (failures of scout itself)
 
 1. Provider unreachable, rate-limited, or empty answer: the affected call is
-   retried adaptively — a class-weighted retry budget — rate-limit failures may run to 25 attempts because a rejected request costs no tokens and a shared pool’s red windows outlast any small budget; empty answers keep three attempts because they spend tokens and are not cured by waiting — waiting out a provider-stated rate-limit reset window and backing off rising for empty answers. A persistent failure discards that seat's
+   retried adaptively — a class-weighted retry budget — rate-limit failures may run to 25 attempts because a rejected request costs no tokens and a shared pool’s red windows outlast any small budget; empty answers keep three attempts because they spend tokens and are not cured by waiting — waiting out a provider-stated rate-limit reset window and backing off rising for empty answers; a retry after an empty answer says so in the prompt. A persistent failure discards that seat's
    vote, records a warning, and the run continues with the remaining seats.
    If no seat at all responds, the run is an execution failure (exit 4),
    never a silent "clean".
-2. Seat answer is not valid JSON or violates the closed schema: the offending
-   findings are dropped with a warning; a fully unparseable answer discards
-   the seat's vote.
+2. Seat answer is not valid JSON or violates the closed schema: the answer
+   validates inside the same class-weighted budget as its transport, and a
+   retry carries the validation failure back to the model — a retry that
+   resends the identical prompt reproduces the identical malformation. Once
+   the budget is spent the lenient parse runs: offending findings are dropped
+   with a warning, valid findings are kept, and only an answer containing
+   nothing valid discards the seat's vote.
 3. Missing provider configuration or empty API key env: fail-closed config
    error before any model call. A configured model reference pointing at an
    unknown provider/model also fails at config time.
