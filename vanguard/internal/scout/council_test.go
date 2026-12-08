@@ -2,8 +2,12 @@ package scout
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mkFinding(id, seat string, kind ErrorKind, sev Severity, ev EvidenceLevel, span LineSpan) Finding {
@@ -125,9 +129,12 @@ func TestCloseVerdictsSplitGoesToJudge(t *testing.T) {
 
 func TestCloseVerdictsJudgeFailureDegrades(t *testing.T) {
 	// Empty key env → judge call fails → degrade to UNVERIFIED_SUSPICION, never fabricate.
+	// The sweep retries once; with nothing listening it fails again and the
+	// cluster still closes as UNVERIFIED_SUSPICION.
 	cfg := scoutTestConfig("http://127.0.0.1:1") // nothing listens
 	cfg.defaults()
 	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
+	caller.sweepDelay = 10 * time.Millisecond
 	clusters := []Cluster{{
 		Kind: KindAmbiguous, Severity: SeverityMajor, Evidence: EvidenceQuoted,
 		Span: LineSpan{1, 1}, Seats: []string{"clarity", "loophole"},
@@ -166,4 +173,72 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+// flakyJudgeMock fails judge prompts with a provider error for the first
+// failures calls, then serves the verdict JSON; non-judge prompts always
+// succeed. Requests are counted.
+func flakyJudgeMock(t *testing.T, failures int, calls *int) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Wire the request shape minimally; reuse the SSE reply format.
+		*calls++
+		if *calls <= failures {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprint(w, `[500 status=500] RATE_LIMIT Remaining: -931471 (reset after 0s)`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{"co" + "ntent": `{"verdict":"CONFIRMED","rationale":"quote matches"}`}, ""))
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{}, "stop"))
+		_, _ = fmt.Fprint(w, "data: [DO"+"NE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// The sweep must recover a MAJOR cluster whose judge wave died on provider
+// errors: the first three attempts (one wave = ask's full retry budget)
+// fail, the sweep's calls succeed, and the cluster closes CONFIRMED.
+func TestSweepRecoversFailedJudge(t *testing.T) {
+	t.Setenv("SCOUT_TEST_KEY", "test-key")
+	calls := 0
+	baseURL := flakyJudgeMock(t, 3, &calls)
+	cfg := scoutTestConfig(baseURL)
+	cfg.defaults()
+	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
+	caller.sweepDelay = 10 * time.Millisecond
+	clusters := []Cluster{{
+		Kind: KindAmbiguous, Severity: SeverityMajor, Evidence: EvidenceQuoted,
+		Span: LineSpan{1, 1}, Seats: []string{"clarity", "loophole"},
+	}}
+	caller.closeVerdicts(context.Background(), "x\n", clusters, nil)
+	if clusters[0].Verdict != VerdictConfirmed {
+		t.Fatalf("sweep must recover a transient judge failure, got %s (%s)", clusters[0].Verdict, clusters[0].ClosingRule)
+	}
+	if calls < 4 {
+		t.Fatalf("expected wave retries plus a sweep call, got %d calls", calls)
+	}
+}
+
+// retryDelay must wait out a provider-stated reset window instead of the
+// fixed 300ms that dies inside it, and cap pathological values.
+func TestRetryDelayHonorsResetWindow(t *testing.T) {
+	d := retryDelay(fmt.Errorf("judge failed: [%s status=503] Rate limit exceeded. Remaining: -931471 (reset after 4s)", "RATE_LIMIT"), 0)
+	if d < 4*time.Second || d > 5*time.Second {
+		t.Fatalf("reset after 4s must yield ~4.5s, got %s", d)
+	}
+	if got := retryDelay(fmt.Errorf("[RATE_LIMIT status=503] (reset after 999s)"), 0); got != 30*time.Second {
+		t.Fatalf("pathological reset must be capped at 30s, got %s", got)
+	}
+	if got := retryDelay(&emptyAnswerErr{ref: "m"}, 0); got != 1*time.Second {
+		t.Fatalf("empty answer first retry must be 1s, got %s", got)
+	}
+	if got := retryDelay(&emptyAnswerErr{ref: "m"}, 1); got != 2*time.Second {
+		t.Fatalf("empty answer second retry must be 2s, got %s", got)
+	}
+	if got := retryDelay(fmt.Errorf("connection refused"), 0); got != 300*time.Millisecond {
+		t.Fatalf("plain errors keep the base delay, got %s", got)
+	}
 }

@@ -2,6 +2,7 @@ package scout
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -30,19 +31,27 @@ type modelCaller struct {
 	// judgeLens is the chairman's lens from an external rule file ("" =
 	// built-in); set once in Review before any call.
 	judgeLens string
+	// sweepDelay is how long the judge failure sweep waits before its
+	// single retry pass; tests shorten it.
+	sweepDelay time.Duration
 }
+
+// judgeSweepDelay is the cool-down before the sweep retries clusters whose
+// judge call failed: the council's seat traffic drains inside it, which is
+// what usually frees the rate-limit window.
+const judgeSweepDelay = 5 * time.Second
 
 // newModelCaller wires the shared OpenAI-compatible streamer lazily per call
 // (provider/base URL may differ per model ref, so streaming is built per ref).
 func newModelCaller(cfg *Config, tools *agentloop.ToolRegistry, usage *UsageTotals, errs *[]string) *modelCaller {
-	return &modelCaller{cfg: cfg, tools: tools, st: &callerState{usage: usage, errs: errs}}
+	return &modelCaller{cfg: cfg, tools: tools, st: &callerState{usage: usage, errs: errs}, sweepDelay: judgeSweepDelay}
 }
 
 // withTools returns a shallow clone that offers a different tool registry
 // (per-seat registries keep propose_fix attributed to the proposing seat)
 // while sharing config and the single accounting sink.
 func (c *modelCaller) withTools(tools *agentloop.ToolRegistry) *modelCaller {
-	return &modelCaller{cfg: c.cfg, tools: tools, st: c.st, judgeLens: c.judgeLens}
+	return &modelCaller{cfg: c.cfg, tools: tools, st: c.st, judgeLens: c.judgeLens, sweepDelay: c.sweepDelay}
 }
 
 // addUsage accounts one call under the sink lock, per tag (seat/probe/judge).
@@ -79,9 +88,11 @@ func (c *modelCaller) recordError(format string, args ...any) {
 }
 
 // ask performs one single-shot call: system + user prompt → answer text.
-// Tools are only offered when the caller carries a registry. One retry on
-// any failure (empty answer, provider 5xx, rate limit) absorbs provider
-// flakes; context cancellation is never retried (design §12.1).
+// Tools are only offered when the caller carries a registry. Up to three
+// attempts absorb provider flakes: a provider-stated rate-limit reset
+// window is waited out, empty answers get a rising backoff, and anything
+// else keeps the base delay. Context cancellation is never retried
+// (design §12.1).
 func (c *modelCaller) ask(ctx context.Context, ref ModelRef, system, user string, sessionTag string) (string, error) {
 	if err := c.cfg.Validate(); err != nil {
 		return "", fmt.Errorf("scout config invalid: %w", err)
@@ -101,7 +112,7 @@ func (c *modelCaller) ask(ctx context.Context, ref ModelRef, system, user string
 	c.st.mu.Unlock()
 
 	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < 3; attempt++ {
 		sessionID := fmt.Sprintf("scout-%s-%d", sessionTag, seq)
 		if attempt > 0 {
 			sessionID += "-retry"
@@ -114,15 +125,42 @@ func (c *modelCaller) ask(ctx context.Context, ref ModelRef, system, user string
 		if ctx.Err() != nil {
 			return "", err
 		}
-		if attempt == 0 {
+		if attempt < 2 {
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(retryDelay(err, attempt)):
 			}
 		}
 	}
 	return "", lastErr
+}
+
+// retryDelay decides how long to wait before the next attempt: honor a
+// provider-stated rate-limit reset window (a fixed 300ms retry would die
+// inside the window), back off rising for empty answers, and keep the
+// base delay for everything else. The reset wait is capped so a
+// pathological reset value cannot stall a run.
+func retryDelay(err error, attempt int) time.Duration {
+	var llmErr *agentloop.LlmError
+	if errors.As(err, &llmErr) && llmErr.RetryAfter > 0 {
+		return capDelay(llmErr.RetryAfter + 500*time.Millisecond)
+	}
+	if d := agentloop.ParseRetryAfterDetail(err.Error()); d > 0 {
+		return capDelay(d + 500*time.Millisecond)
+	}
+	var empty *emptyAnswerErr
+	if errors.As(err, &empty) {
+		return time.Duration(attempt+1) * time.Second
+	}
+	return 300 * time.Millisecond
+}
+
+func capDelay(d time.Duration) time.Duration {
+	if d > 30*time.Second {
+		return 30 * time.Second
+	}
+	return d
 }
 
 // emptyAnswerErr marks the retryable "model returned nothing" failure.

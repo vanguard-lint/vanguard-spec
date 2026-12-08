@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // clusterFindings is the chairman (code, not a model): findings of the same
@@ -123,6 +124,45 @@ func (c *modelCaller) closeVerdicts(ctx context.Context, artifact string, cluste
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	for _, cl := range targets {
+		wg.Add(1)
+		go func(cl *Cluster) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			verdict, rule := c.judgeCluster(ctx, artifact, *cl, byID)
+			cl.Verdict = Verdict(verdict)
+			cl.ClosingRule = rule
+		}(cl)
+	}
+	wg.Wait()
+	c.sweepFailedJudges(ctx, artifact, targets, byID)
+}
+
+// sweepFailedJudges gives MAJOR clusters one more judge attempt after the
+// first wave — the seat traffic has drained by then, so a rate-limited
+// judge window has usually passed. Only call-level failures (rate limit,
+// empty answer, provider error) are retried; config errors
+// ("judge unavailable") are permanent. A failure that survives the sweep
+// keeps UNVERIFIED_SUSPICION and stays in the report errors — a judge
+// failure never fabricates CONFIRMED or REJECTED.
+func (c *modelCaller) sweepFailedJudges(ctx context.Context, artifact string, targets []*Cluster, byID map[string]Finding) {
+	var sweep []*Cluster
+	for _, cl := range targets {
+		if strings.HasPrefix(cl.ClosingRule, "judge call failed:") {
+			sweep = append(sweep, cl)
+		}
+	}
+	if len(sweep) == 0 {
+		return
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(c.sweepDelay):
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, cl := range sweep {
 		wg.Add(1)
 		go func(cl *Cluster) {
 			defer wg.Done()
