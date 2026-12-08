@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "gate-blocks-review",
   "title": "Handle a gate block correctly under rc.5 semantics",
   "skill_loaded": true,

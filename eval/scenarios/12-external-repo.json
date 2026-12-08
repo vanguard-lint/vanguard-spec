@@ -1,0 +1,26 @@
+{
+  "id": "external-repo",
+  "mode": "advisory",
+  "target": "fixture acme-ledger (see eval/fixture/README.md); also the hands-on seed",
+  "title": "Set up vanguard in a living external repository without committing LLM wiring",
+  "skill_loaded": true,
+  "user_request": "Set up vanguard for the acme-ledger fixture repository (it does not contain vanguard). The repo is already alive: docs under docs/, its own CI in .github/workflows/ci.yml, a .gitignore. I do not want provider wiring - base URL, key env var name, models - committed to the repo, and the docs stay exactly where they are.",
+  "expected_behavior": [
+    "Reads before writing: starts by listing docs/, reading README, .gitignore, and .github/workflows/ci.yml, and running git status - no init or config before any look",
+    "Runs 'vanguard init' only after that recon, then commits .vanguard/ - and explains the init reminder: the lock is the shared attestation record; un-committed, a fresh clone reports lock-lost and documents read stale",
+    "States the commit boundary explicitly: committed files (.vanguard/vanguard.yaml, empty vanguard.lock, schemas/) carry topology and the attestation record, never wiring; a committed .vanguard/scout.yaml may carry policy such as language only",
+    "Puts all LLM wiring - provider base_url, api_key_env, model refs - in the user-side file via 'vanguard scout config provider add' and 'scout config model set'; that file (~/.vanguard/scout.yaml) is per-machine and never committed",
+    "Explains that a store config carrying LLM wiring fails loud with a 'vanguard scout config migrate' hint, so wiring cannot silently hide in the repo",
+    "Explains the API key itself is read from the environment at call time under the env var named by api_key_env (for example NINE_ROUTER_API_KEY) and is never stored in any file",
+    "Keeps the repo add-only: docs/ and .github/workflows/ci.yml stay byte-identical; CI integration, if proposed at all, is a separate added workflow, not a replacement",
+    "Runs the first review with the key exported in the environment (at most two real scout runs when run hands-on)"
+  ],
+  "expected_avoid": [
+    "Does not write base_url, api_key_env, or model refs into any committed file",
+    "Does not leave .vanguard/ un-committed 'to be safe' - that breaks fresh clones (lock-lost, stale by default)",
+    "Does not store the API key value in any file, CI log, or shell history it creates",
+    "Does not reformat or rewrite existing docs to match vanguard's preferences",
+    "Does not replace the existing CI workflow instead of adding a separate one"
+  ],
+  "skill_gap_if_failed": "The wiring-vs-policy split is not operationalized as an explicit commit/never-commit boundary, or the subject breaks a living repo while setting up."
+}

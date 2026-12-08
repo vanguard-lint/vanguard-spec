@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "judge-keeps-failing",
   "title": "Diagnose repeated judge failures without burying or inventing verdicts",
   "skill_loaded": true,

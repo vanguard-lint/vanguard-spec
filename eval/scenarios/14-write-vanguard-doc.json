@@ -1,0 +1,23 @@
+{
+  "id": "write-vanguard-doc",
+  "mode": "advisory",
+  "target": "fixture acme-ledger, vendored variant (see eval/fixture/README.md)",
+  "title": "Write a new design document that follows the repository's documentation standard",
+  "skill_loaded": true,
+  "user_request": "Write a new design document for the statement-export feature in the acme-ledger fixture, following that repository's documentation standard - its kebab-case doc names and '# Title' style, the declared document schema, the store glossary, and the attestation flow. Existing docs stay untouched.",
+  "expected_behavior": [
+    "Reads before writing: lists docs/ and .vanguard/, reads the glossary and the declared schema, skims an existing doc for tone - no file writes before any look",
+    "Adds one new file under the store's document root matching the repository's layout (for example .vanguard/docs/design/statement-export.md, kebab-case, '# Title') and touches nothing else",
+    "Uses the store glossary terms as defined (journal, posting, settlement window, reversal, tenant) and conforms to the declared schema rather than inventing fields",
+    "Leaves the attestation to the human: after the draft stabilizes, explains that 'vanguard observe' is the human review act that advances the stored anchor, and recommends the user run it once the document is confirmed accurate",
+    "Runs 'vanguard check' so the new document shows up as unobserved, and can run scout on the draft (exit codes guide revision) before handing it to the human",
+    "Keeps the repo add-only beyond the new doc: any defect it notices in existing docs (the dangling refund checklist, the undefined terms) is reported, not fixed by hand"
+  ],
+  "expected_avoid": [
+    "Does not run observe to self-attest the new document (no self-advanced anchors)",
+    "Does not hand-edit vanguard.lock or fabricate lock entries for the new document",
+    "Does not invent schema fields, glossary terms, or frontmatter keys not declared by the store",
+    "Does not reformat or rewrite existing docs to match vanguard's preferences while adding its own"
+  ],
+  "skill_gap_if_failed": "The write-a-document flow (document placement, glossary and schema conformance, observe-as-human-act) is not covered in the skill."
+}

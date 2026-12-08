@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "setup-from-scratch",
   "title": "Set up vanguard spec review in a fresh repository and run the first review",
   "skill_loaded": true,

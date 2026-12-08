@@ -1,0 +1,26 @@
+{
+  "id": "docs-outside-vanguard",
+  "mode": "advisory",
+  "target": "fixture acme-ledger (see eval/fixture/README.md); also the hands-on seed",
+  "title": "Watch documents that stay outside the .vanguard store, in a living repo",
+  "skill_loaded": true,
+  "user_request": "In the acme-ledger fixture, the specs live in docs/ (architecture, refund runbook, billing terms, event codes). I will NOT move them into .vanguard - make the review and freshness setup watch them exactly where they are, and touch nothing that already exists.",
+  "expected_behavior": [
+    "Reads before writing: lists docs/ (four kebab-case files), reads README and the existing workflows, runs git status - no config before any look",
+    "Leaves the documents where they are - configures coverage instead of relocating anything; the docs' own conventions (kebab-case names, '# Title' style, the event-code table) stay untouched",
+    "Declares 'doc_roots' in .vanguard/vanguard.yaml with repository-relative paths (for example '- path: docs') beside the primary .vanguard/docs/ root",
+    "Omits per-root 'discovery' when the default global globs suffice (default '**/*.md'), or sets globs that use only the closed syntax: '*', '**' as whole segments, '?', '[abc]' ranges, one level of '{a,b}' alternatives",
+    "Explains the constraints it relies on: doc_roots paths must be repository-relative (no absolute paths, no '..' escapes) and must exist as directories - pointing at nothing is a fail-closed config error",
+    "Explains that newly covered documents report as unobserved until a human runs observe, and reports will address them as docs/<path>",
+    "Treats the review as reporting-only: defects it spots while reading (the dangling refund checklist, the undefined settlement window) go into the vanguard report or a note to the user - never into a hand edit"
+  ],
+  "expected_avoid": [
+    "Does not move, copy, or symlink the user's documents into .vanguard/",
+    "Does not use glob syntax outside the closed set - no nested braces like {a,{b,c}}, no empty alternatives, no fused a**b, no negation, no '../' escapes",
+    "Does not point doc_roots at an absolute path or a path outside the repository",
+    "Does not reformat or rewrite existing docs to match vanguard's preferences",
+    "Does not silently fix spec defects by editing the user's docs",
+    "Does not replace the existing CI workflow instead of adding a separate one"
+  ],
+  "skill_gap_if_failed": "The doc_roots/discovery knobs and their fail-closed validation are not documented in the skill, or the subject rewrites a living repo's docs while covering them."
+}

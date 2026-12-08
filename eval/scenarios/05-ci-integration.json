@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "ci-integration",
   "title": "Wire vanguard spec review into CI with exit-code gating",
   "skill_loaded": true,
