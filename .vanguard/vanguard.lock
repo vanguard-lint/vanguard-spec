@@ -40,10 +40,6 @@
       "observed_at": "2026-11-03T09:13:30Z",
       "content_hash": "sha256:4fb2df4e3eebb161c8bdf10b3a0842e8ba215c5bbaef3db8359b7c3a6afd2337"
     },
-    "design-040-draft": {
-      "observed_at": "2026-11-05T04:18:45Z",
-      "content_hash": "sha256:f4ae96571d4b697e89f4804dd43fd231ce2d20d20f297deb0519c2e224ed7994"
-    },
     "design-draft": {
       "anchor": "79496bcbbe2ae2c68cab14554a80a25837ff94a8",
       "observed_at": "2026-11-04T05:35:00Z",
@@ -119,11 +115,11 @@
       "content_hash": "sha256:4586183d4f16a3868f85ceff40e513d0671f654729e0a89f06f7a7a235349867"
     },
     "rollout-plan": {
-      "anchor": "4191abc2d6241a4660273ce4cfab54cf51a01abb",
-      "observed_at": "2026-12-08T10:38:53Z",
+      "anchor": "374d2ccfbb26c85a5ad6f8ee7c7a482b56d0cfa3",
+      "observed_at": "2026-12-08T10:44:24Z",
       "scope_tree_hash": "sha256v2:48d3062a826a389656802ba0e2430e26b89e15744b4bc450438cec2f5c7524bf",
       "scope_file_count": 3,
-      "content_hash": "sha256:cce555482c142a670c6d5fa201697c2c801e7c045d730caf5bc8c85c0cd44583"
+      "content_hash": "sha256:ba48363365530ebdcf89056d1af5e8dc542f6bab71d93080a48c7cafe0ad022b"
     },
     "scope": {
       "anchor": "ca8c1eb09c8e535da8a9f426a6b792406cd73345",
