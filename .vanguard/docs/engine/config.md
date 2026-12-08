@@ -42,7 +42,9 @@ along on the returned Config.
 ## Invariants
 
 - Unknown keys are fatal [config.go:Decode]; anchors, aliases, and merge keys
-  are fatal before any decode [config.go:rejectAnchors].
+  are fatal before any decode [config.go:rejectAnchors]. A second YAML
+  document after `---` is fatal — config that would be silently ignored must
+  never parse [config.go:Decode].
 - Unknown config major fails closed; missing version is advisory (assumes 1,
   appends a warning) [config.go:Decode].
 - Discovery globs cannot escape docs: empty globs, `..`, `../` prefixes, and
