@@ -36,7 +36,10 @@ const casWait = 2 * time.Second
 // the owner id: release removes it only when it is still ours — a stolen
 // token (a slow writer past casStealAfter) belongs to another process, and
 // blind removal would let a third writer into the critical section.
-func acquireCAS(path string) (func(), error) {
+// The returned guard's held() re-checks ownership for the fencing step:
+// a writer whose token was stolen mid-run must abort instead of writing
+// over the thief's result (bug sweep F8).
+func acquireCAS(path string) (*casGuard, func(), error) {
 	token := path + ".cas"
 	owner := shortHash([]byte(fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())))
 	deadline := time.Now().Add(casWait)
@@ -45,20 +48,34 @@ func acquireCAS(path string) (func(), error) {
 		if err == nil {
 			_, _ = f.WriteString(owner)
 			_ = f.Close()
-			return func() { releaseCAS(token, owner) }, nil
+			guard := &casGuard{token: token, owner: owner}
+			return guard, func() { releaseCAS(token, owner) }, nil
 		}
 		if !os.IsExist(err) {
-			return nil, fmt.Errorf("cas token %s: %w", token, err)
+			return nil, nil, fmt.Errorf("cas token %s: %w", token, err)
 		}
 		if st, serr := os.Stat(token); serr == nil && time.Since(st.ModTime()) > casStealAfter {
 			_ = os.Remove(token)
 			continue
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("another vanguard process holds the CAS on %s — re-run", path)
+			return nil, nil, fmt.Errorf("another vanguard process holds the CAS on %s — re-run", path)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
+}
+
+// casGuard identifies one critical-section holder.
+type casGuard struct {
+	token string
+	owner string
+}
+
+// held reports whether the token file still names this owner. A stolen or
+// released token means another writer took over: the caller must not write.
+func (g *casGuard) held() bool {
+	data, err := os.ReadFile(g.token)
+	return err == nil && string(data) == g.owner
 }
 
 // releaseCAS removes the token only when its content still names this owner.
@@ -324,7 +341,7 @@ func writeJSONString(buf *bytes.Buffer, s string) {
 // that keeps concurrent observes from trampling each other.
 func Save(path string, lock *Lock, captured []byte) error {
 	sweepStaleTmp(path)
-	release, err := acquireCAS(path)
+	guard, release, err := acquireCAS(path)
 	if err != nil {
 		return err
 	}
@@ -332,12 +349,25 @@ func Save(path string, lock *Lock, captured []byte) error {
 	current, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) && captured == nil {
-			return atomicWrite(path, Serialize(lock))
+			return fencedWrite(guard, path, lock)
 		}
 		return fmt.Errorf("lock changed during observe - re-run: %w", err)
 	}
 	if !bytes.Equal(current, captured) {
 		return fmt.Errorf("lock changed during observe - re-run")
+	}
+	return fencedWrite(guard, path, lock)
+}
+
+// fencedWrite re-checks CAS ownership immediately before the rename. A
+// writer paused past casStealAfter had its token stolen; writing anyway
+// would trample the new owner's result with no error anywhere. The fence
+// shrinks the race window from seconds to microseconds — not a hard OS
+// guarantee, but a stolen-token writer now aborts loud instead of clobbering
+// (bug sweep F8).
+func fencedWrite(guard *casGuard, path string, lock *Lock) error {
+	if !guard.held() {
+		return fmt.Errorf("cas token lost mid-write on %s - re-run", path)
 	}
 	return atomicWrite(path, Serialize(lock))
 }
