@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -118,6 +119,13 @@ func Parse(raw []byte) (*Lock, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if err := dec.Decode(&wire); err != nil {
 		return nil, fmt.Errorf("vanguard.lock is corrupt: %w", err)
+	}
+	// Trailing data after the lock object is corruption: the CAS baseline
+	// must fail closed, not parse a prefix and silently overwrite the rest
+	// on the next write (bug sweep F5).
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("vanguard.lock is corrupt: trailing data after the lock object")
 	}
 	lock := &Lock{Docs: map[string]Entry{}}
 	if wire.Version == nil {
