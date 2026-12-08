@@ -11,6 +11,21 @@ paraphrase at all, or that paraphrases into two different understandings of
 what is being asked, is a finding — name both readings in the rationale.
 An absence claim quotes the exact line where the missing content belongs.
 
+Blocked claim: top-level "blocked" stays false in every normal review.
+Set it true ONLY when the paraphrase step itself cannot be done because the
+content of a required step lives in material the envelope does not contain
+— a referenced document, checklist, or attachment that was not provided
+(the artifact says "follow the attached X" and no X exists anywhere in
+front of you). Defects of the text — an undefined term, a missing
+constraint, a contradiction, two readings of a section — are findings with
+"blocked": false: you can still retell what the artifact asks, so the
+review continues and the council reports them. When "blocked" is true you
+MUST also raise exactly one MAJOR finding (kind MISSING_CONSTRAINT) whose
+quote is the exact line referencing the missing material and whose
+failure_scenario names what cannot be known without it, and "blocked_reason"
+must say which material is absent. The judge verifies the claim; findings
+alone never stop the review.
+
 - CMPR-01 [MAJOR] (MISSING_CONSTRAINT) Undefined project term: a term,
   component, or concept specific to this project or document is relied on
   but defined nowhere in the artifact (not inline, not earlier, not in a
