@@ -383,9 +383,7 @@ traced.
 ### Error cases (failures of scout itself)
 
 1. Provider unreachable, rate-limited, or empty answer: the affected call is
-   retried adaptively — up to three attempts, waiting out a provider-stated
-   rate-limit reset window before the next attempt, and using a rising
-   backoff for empty answers. A persistent failure discards that seat's
+   retried adaptively — a class-weighted retry budget — rate-limit failures may run to 25 attempts because a rejected request costs no tokens and a shared pool’s red windows outlast any small budget; empty answers keep three attempts because they spend tokens and are not cured by waiting — waiting out a provider-stated rate-limit reset window and backing off rising for empty answers. A persistent failure discards that seat's
    vote, records a warning, and the run continues with the remaining seats.
    If no seat at all responds, the run is an execution failure (exit 4),
    never a silent "clean".
