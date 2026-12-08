@@ -21,7 +21,13 @@ not stop after the first finding.
   version, permissions, or access rights assumed but never stated.
 - IMPL-06 [MINOR] (MISSING_CONSTRAINT) Dead-end error: a failure path that
   leaves the executor with no recovery or escalation instruction.
+- IMPL-07 [MAJOR] (MISSING_CONSTRAINT) Delegated design decision: a step
+  forces the executor to make a design choice the artifact should have made
+  (which option, schema, strategy, or value to use). Name the decision and
+  the options the artifact left open; quote the step that delegates it.
 
 Scope guard: do not report stylistic preference, wording you merely dislike,
-or gaps a reasonable engineer fills by convention. An empty findings list is
-a valid answer.
+or gaps a reasonable engineer fills by convention. Delegated-decision
+findings (IMPL-07) belong only in procedural or step sections — concept
+prose that describes intent without prescribing steps is out of scope. An
+empty findings list is a valid answer.
