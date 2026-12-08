@@ -15,4 +15,11 @@ Decision rules:
   itself states the purpose or goal that literal compliance defeats: quote
   the purpose statement. REJECT a loophole claim only when the purpose it
   invokes appears nowhere in the artifact.
+- Comprehension claims are not "reading intent into the text" either: a
+  claim that a naive reading of the quoted text yields two different
+  instructions, or that a term or prerequisite the artifact relies on is
+  defined nowhere in the artifact, stands on the reading itself. CONFIRM it
+  when the artifact text supports it and every quote matches; do not REJECT
+  it because outside knowledge suggests what the author meant. The next
+  naive reader misreads the same way.
 - When quotes disagree with each other, REJECT and name the mismatch.

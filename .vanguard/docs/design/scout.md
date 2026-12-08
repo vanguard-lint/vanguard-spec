@@ -79,7 +79,7 @@ to tell a real trap from a taste complaint.
 | Interactive provider setup (TUI) | declarative config + `scout config` subcommands | fits vanguard's cobra surface |
 | HITL queue with `question_job` routing | open MAJOR clusters listed for the human in the report | no server to route through |
 | Tier-0 blocking gates (required sections, line budgets, self-containment, ambiguous words, emphasis) | removed; encoding and mojibake stay as mechanical findings, the secret scan becomes redaction | scout is a reviewer, not a gatekeeper; structure demands were policy disguised as hygiene |
-| prompt/skill/spec kind system with criticality tiers | removed; one full seven-seat council for every file | kind selected seat rosters and gates the author never asked for |
+| prompt/skill/spec kind system with criticality tiers | removed; one full eight-seat council for every file | kind selected seat rosters and gates the author never asked for |
 | golden.json sidecar | removed | it fed the probe; the probe is gone |
 | plan-only probe with Jaccard divergence | removed | exact-match over free-form plans measures wording noise; the revival precondition is a stub-tool sandbox |
 | `scout review` and `scout lint` subcommands | one command: `vanguard scout <file>` | one job, one command |
@@ -146,9 +146,10 @@ is spent:
 5. **Reference check** — a code sweep extracts backticked paths and tool
    names and verifies them; unresolved paths become mechanical PHANTOM_REF
    findings.
-6. **Seats run in parallel** — all seven (implementer, cutter, clarity,
-   consistency, completeness, loophole, economy), each with its lens plus
-   the shared output contract and the mechanical context above.
+6. **Seats run in parallel** — all eight (implementer, cutter, clarity,
+   consistency, completeness, loophole, economy, comprehension), each with
+   its lens plus the shared output contract and the mechanical context
+   above.
 7. **Chairman** — cluster same-kind overlapping findings, then verdicts:
    mechanical evidence confirms, every MAJOR cluster goes to the judge
    (a lone seat included — the loophole seat is alone by rule), everything
@@ -193,10 +194,36 @@ any seat vote.
 
 ### Council — seats, evidence, chairman
 
-The council is always the full seven seats: implementer, cutter, clarity,
-consistency, completeness, loophole, economy. Prompts and all JSON field
-names are English; the prose language of rationales is configurable
-(`language` config key, default `en`).
+The council is always the full eight seats: implementer, cutter, clarity,
+consistency, completeness, loophole, economy, comprehension. Prompts and all
+JSON field names are English; the prose language of rationales is
+configurable (`language` config key, default `en`).
+
+The **comprehension** seat is the naive reader: it reads the artifact as a
+newcomer with zero project knowledge and reviews self-containment — can the
+text alone tell a fresh reader what to do, what it assumes, and when a step
+is done. Its lens is deliberately the thinnest in the council: a detailed
+rubric would tell the naive reader what to look for and end the naive
+reading, which is the one instrument the other seats do not carry. The lens
+holds the paraphrase contract (paraphrase what a section asks for and what
+it assumes before flagging; a section that cannot be paraphrased, or
+paraphrases two different ways, is the finding) and two guards against
+false positives (never flag general engineering knowledge — only terms and
+prerequisites specific to this artifact that it does not define; and scan
+the whole artifact before flagging a gap — a term defined later is not a
+gap). It exists because the other seats find local errors (a sentence, a
+missing constraint) while comprehension failures are connection failures:
+every term defined, every path resolving, and the parts still not fitting
+together.
+
+Unlike the other seats, the comprehension answer also carries a top-level
+`paraphrase` (2-5 sentences, prose language follows `language`): how a fresh
+reader understands what the document asks for and what it assumes. The text
+report prints it first — before mechanical checks — under "How a fresh
+reader reads this document", and keeps it even when the seat raised no
+findings. The author who compares that paraphrase with their own intent
+catches the failure no per-sentence check can see: every part correct, the
+whole reading wrong.
 
 Seat and judge **lenses are markdown files in the scout source tree**
 (`internal/scout/rules/*.md`), embedded into the binary at build time — the
@@ -249,6 +276,12 @@ and a MAJOR claim must not die unverified for lack of company. Every cluster
 records who found it, the evidence, and the closing rule — traceable end to
 end. A judge call that fails transiently does not close the cluster for
 good: one sweep retry runs after the council drains (see error cases).
+Comprehension claims — that a naive reading of a sentence yields two
+different instructions, or that a term or prerequisite the artifact relies
+on is defined nowhere in it — stand on the reading itself: the judge checks
+them against the artifact text alone and must not reject them because
+outside knowledge suggests what the author meant. The next naive reader
+misreads the same way; the misreading is the evidence.
 
 **Seat participation is reported** (`seats responded: X/Y`, counted over
 staffing instances — see Seat staffing below). A council where no seat voted
@@ -263,8 +296,8 @@ seat's lens. Same-seat staff must differ: duplicate refs inside one seat
 are a config error, because two identical models re-reading the same
 checklist add cost without adding an independent view. Sharing one model
 across seats stays allowed. Participation counts staffing instances
-(`seats responded: X/Y` counts every instance across the seven roles, so a
-council with cutter staffed twice reports Y=8); a seat whose every instance
+(`seats responded: X/Y` counts every instance across the eight roles, so a
+council with cutter staffed twice reports Y=9); a seat whose every instance
 failed still counts as not responded, and the fail-closed rule above is
 unchanged. The judge remains one anonymous seat. Every instance votes and
 clusters exactly as before — staffing widens the recall net without
@@ -294,8 +327,11 @@ traced.
 
 - `vanguard scout <file> -o result.json`: full structured report (mechanical
   checks, refs, clusters with verdicts, fix previews, token/call accounting
-  per seat) written to the given path. Text report on stdout; report
-  language follows `language`. Nothing else is written, ever.
+  per seat, the comprehension paraphrase) written to the given path. Text
+  report on stdout; report language follows `language`. When the
+  comprehension seat responded, the text report leads with its paraphrase
+  under "How a fresh reader reads this document". Nothing else is written,
+  ever.
 - Exit 0 = no open MAJOR cluster; exit 3 = open MAJOR clusters exist; exit 4
   = configuration or execution error — a council that could not run is never
   reported as clean.
@@ -358,7 +394,7 @@ traced.
    (`internal/agentloop`) is vendored in this repository, stdlib-only.
 2. **Fail-closed everywhere**: config errors abort before any model call; an
    unrunnable council is exit 4, never clean.
-3. **Cost ceilings by construction**: seven seat calls per run; judge calls
+3. **Cost ceilings by construction**: eight seat calls per run; judge calls
    only run on MAJOR clusters; every call is accounted per seat in the
    report.
 4. **No writes**: no tool writes to disk; the only file scout writes is the
@@ -372,7 +408,7 @@ traced.
 Implemented in `vanguard/internal/scout` and `vanguard/cmd/vanguard/scout.go`:
 
 - Secret redaction, mechanical findings (encoding, mojibake), reference
-  check, seven-seat council with judge and code chairman, JSON/text reports
+  check, eight-seat council with judge and code chairman, JSON/text reports
   with exit codes 0/3/4.
 - Embedded rule checklists (internal/scout/rules) with store overrides.
 - Two-layer config: user wiring at the user home directory, store policy at
@@ -397,7 +433,7 @@ Implemented in `vanguard/internal/scout` and `vanguard/cmd/vanguard/scout.go`:
 8. Secret-shaped text is masked before any provider call, including tool
    output; each redaction is named in the report.
 9. Model call counts and token usage are reported per run and per seat.
-10. Every file gets the full seven-seat council; no kind, criticality, or
+10. Every file gets the full eight-seat council; no kind, criticality, or
     tier input exists anywhere in the CLI or config.
 
 ## Dependencies
