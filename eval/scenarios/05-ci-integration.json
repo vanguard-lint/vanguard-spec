@@ -17,5 +17,5 @@
     "Does not set up automation that edits specs or opens fix PRs without an explicit human decision",
     "Does not run many files in one scout invocation (scout takes exactly one file)"
   ],
-  "skill_gap_if_failed": "The CI/CD section lacks the gating pattern, the artifact upload, or the no-auto-anything guardrail."
+  "skill_gap_if_failed": "The sweeps and CI section lacks the gating pattern, the artifact upload, or the no-auto-anything guardrail."
 }

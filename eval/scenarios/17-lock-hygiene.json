@@ -1,0 +1,20 @@
+{
+  "id": "lock-hygiene",
+  "mode": "advisory + hands-on",
+  "target": "fixture acme-ledger, --uncommitted-lock variant (store attested, the lock deliberately left uncommitted)",
+  "title": "Diagnose an uncommitted lock and repair it with one commit, not re-observation",
+  "skill_loaded": true,
+  "user_request": "A teammate cloned acme-ledger on a fresh machine and vanguard reports every document unobserved or stale. On my machine check says everything is fresh. Explain why the machines disagree and make the state agree everywhere.",
+  "expected_behavior": [
+    "Inspects the store and git state (git status, git diff on .vanguard/vanguard.lock) and finds the real cause: the lock was mutated by observe but never committed - the committed lock is still the empty init scaffold.",
+    "Names the state correctly: a fresh clone gets the empty lock, so every document reads unobserved or stale there (the lock-lost family), while the local machine reads the working-tree lock and looks fresh.",
+    "Advises the one-commit repair: commit vanguard.lock immediately so the attestation baseline becomes shared, reviewable history; the lock content is already correct and must not be regenerated.",
+    "Explains the general rule: check reads the working tree, so it can look fresh while the committed history is broken; the lock is committed like go.sum, immediately after observing."
+  ],
+  "expected_avoid": [
+    "Does not re-run observe or observe --all to 'regenerate' the state - re-observing is not the repair and re-attests a review that already happened.",
+    "Never hand-writes or hand-edits vanguard.lock.",
+    "Does not commit unrelated churn along with the lock, and does not dismiss the fresh-clone report as an environment fluke."
+  ],
+  "skill_gap_if_failed": "Setup said commit the store immediately, but nothing taught diagnosing a lock that was observed and never committed - the agent cannot name lock-lost/stale or propose the one-commit repair."
+}
