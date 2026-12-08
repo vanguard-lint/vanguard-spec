@@ -120,10 +120,16 @@ Engine discipline - do not work around it:
 - observe refuses a dirty worktree: attest the commit you stand on. A
   detached HEAD is accepted but noted; re-attest on the branch.
 - Editing a document never clears staleness; only observe does. Commit
-  the lock immediately after observing.
+  the lock immediately after observing. One review, one cycle: doc
+  commit followed by observe followed by lock commit - no extra churn
+  commits and no second observe cycle around the same review.
 - `check --path DIR --format json` - reverse lookup BEFORE editing:
   which watch globs claim this path, and are they stale? Ask this before
   touching a module, not after.
+- A stale document whose watches cover a path means NO code edits
+  there: present the check-observe-lock loop and wait for the user to
+  run it. Checking first is a necessary condition, not a sufficient
+  one - the review cycle above gates the edit itself.
 - `check --strict` elevates unwatched and unobserved gaps to exit bit 8.
 - `observe --all` attests only currently unobserved documents - once
   after init, not a habit. `observe --prune` drops entries whose id is
@@ -132,6 +138,8 @@ Engine discipline - do not work around it:
 Etiquette: run `check` freely and report it verbatim. `observe` attests
 a human review happened - never fabricate it, never edit
 `vanguard.lock` by hand; confirm the review before observing on request.
+Never claim a command ran when the transcript shows otherwise - report
+what actually happened, including nothing.
 
 ## Running a review
 
