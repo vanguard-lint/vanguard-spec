@@ -54,7 +54,11 @@ func TestRejections(t *testing.T) {
 // Overflow: durations beyond time.Duration's int64 range (~292y) must fail
 // loud, not wrap negative (which downstream reads as "clock disabled").
 func TestParseOverflowFailsLoud(t *testing.T) {
-	for _, s := range []string{"293y", "300y", "10000000d", "10000000000h"} {
+	for _, s := range []string{"293y", "300y", "10000000d", "10000000000h",
+		// 2^62 days: the old guard multiplied before comparing, and this
+		// product wrapped to zero, sailing through as "clock disabled"
+		// (bug sweep F1, reproduced before the guard compared by division).
+		"4611686018427387904d", "9223372036854775807d"} {
 		d, err := Parse(s)
 		if err == nil {
 			t.Fatalf("Parse(%q) must fail, got %v", s, d)
@@ -63,8 +67,14 @@ func TestParseOverflowFailsLoud(t *testing.T) {
 			t.Fatalf("Parse(%q) overflowed to %v", s, d)
 		}
 	}
-	// The largest legal year still parses.
+	// The largest legal year and day counts still parse.
 	if d, err := Parse("292y"); err != nil || d <= 0 {
 		t.Fatalf("Parse(292y) must succeed: %v %v", d, err)
+	}
+	if d, err := Parse("106751d"); err != nil || d <= 0 {
+		t.Fatalf("Parse(max legal days) must succeed: %v %v", d, err)
+	}
+	if _, err := Parse("106752d"); err == nil {
+		t.Fatal("Parse(106752d) is one day past time.Duration and must fail")
 	}
 }
