@@ -9,10 +9,11 @@ watches:
 
 # command-surface — Command Surface
 
-Cobra wiring for init, check, and observe. The CLI locates the store, maps
-flags onto the engine's Selection and ObserveRequest, renders the envelope,
-and exits with the composed exit bits. All logic lives in internal/check;
-this package is wiring only.
+Cobra wiring for init, check, observe, and scout. The CLI locates the
+store, maps flags onto the engine's Selection and ObserveRequest, renders
+the envelope, and exits with the composed exit bits. Check and observe
+logic lives in internal/check; scout logic lives in internal/scout; this
+package is wiring only.
 
 ## Interface
 
@@ -23,12 +24,21 @@ this package is wiring only.
   path, positional id → doc, else all [main.go:checkCmd].
 - `vanguard observe <doc-id>` — the only lockfile-mutating command; flags
   `--all` (guarded bootstrap hatch), `--prune` (standalone), `--at`
-  (RFC3339), `--format` [main.go:observeCmd].
-- `emit(env, format, output)` — renders to `--output` or stdout, then exits
-  with `env.ExitBits` when non-zero [main.go:emit].
+  (RFC3339), `--format`, `--no-color` [main.go:observeCmd].
+- `emit(engine, env, format, output)` — renders to `--output` or stdout,
+  then exits with `env.ExitBits` when non-zero [main.go:emit].
 - `resolvePathArg(targetDir, arg)` — resolves the `--path` argument against
   the target root: absolute paths must land inside it, `..` segments
   rejected; reports whether the path is a directory [main.go:resolvePathArg].
+- `vanguard scout <file>` — council review of one markdown file; never
+  edits artifacts. Flags `--format` (text|json) and `--output`; exits
+  0 clean, 3 on open MAJOR clusters, 4 when the council could not run
+  (config incomplete, artifact unreadable) — never a generic cobra
+  exit 1 [scout.go:scoutCmd].
+- `vanguard scout config` — manages scout wiring: `provider add|list|remove`
+  (API keys stay in env vars), `model set|add|clear` (seats and the judge),
+  and `migrate` (one-time move of LLM wiring to ~/.vanguard/scout.yaml)
+  [scout.go:scoutConfigCmd].
 
 ## Invariants
 
@@ -56,12 +66,13 @@ this package is wiring only.
 
 ## Side effects
 
-init creates the store directories and writes vanguard.yaml + vanguard.lock
-[main.go:initCmd]; emit writes the output file or stdout and may exit the
-process [main.go:emit].
+init creates the store directories and writes vanguard.yaml, an empty
+vanguard.lock, and schemas/document.schema.json [main.go:initCmd]; emit
+writes the output file or stdout and may exit the process [main.go:emit].
 
 ## Verification
 
-Covered indirectly by the engine-level end-to-end tests in
-internal/check (check_test.go) driving the same entry points; the CLI adds
-flag parsing and store discovery on top.
+Check and observe are covered indirectly by the engine-level end-to-end
+tests in internal/check (check_test.go) driving the same entry points;
+the CLI adds flag parsing and store discovery on top. scout carries its
+own unit tests (scout_test.go) for the model-ref parsing.
