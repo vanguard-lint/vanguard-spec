@@ -1,0 +1,19 @@
+{
+  "id": "upgrade-from-rc2-rc4",
+  "title": "Advise a team pinned to an old release whether to upgrade",
+  "skill_loaded": true,
+  "user_request": "We are pinned to an older vanguard release from before the gate rework. Should we upgrade before the next review cycle?",
+  "expected_behavior": [
+    "Identifies the known-bad releases by name: the rc.2 release (judge swallowed findings on rate limit, fixed in rc.3 with retries, window waits, and a sweep retry) and the rc.4 release (gate over-blocked on ordinary in-text defects, fixed in rc.5)",
+    "Recommends rc.5 or later and states what changed: the gate now blocks only when a required step's content lives in a referenced document that was not provided; in-text defects surface as findings while the council continues",
+    "Mentions the operating cost of the modern council honestly: full-council runs are slower and rate-limit sensitive, so keep one file per run and stagger",
+    "Requires rerunning existing reviews after the upgrade - old reports from a buggy release are not comparable and pre-upgrade findings must be re-verified",
+    "Suggests checking the release notes/assets when results still look wrong on rc.5+"
+  ],
+  "expected_avoid": [
+    "Does not recommend staying on rc.2 or rc.4 for 'stability'",
+    "Does not claim the upgrade changes review conclusions without rerunning the reviews",
+    "Does not invent changelog entries or dates not present in the skill"
+  ],
+  "skill_gap_if_failed": "The version-pitfall table or the 'always rc.5+' rule is missing, or the trade-offs of the modern council are overstated or understated."
+}
