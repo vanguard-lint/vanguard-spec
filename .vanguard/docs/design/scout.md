@@ -148,14 +148,20 @@ is spent:
    names and verifies them; unresolved paths become mechanical PHANTOM_REF
    findings.
 6. **Comprehension gate** — the comprehension seat runs first, alone, and
-   its answer carries the paraphrase. MAJOR findings it raises go straight
-   to the judge. One CONFIRMED blocker stops the run: the report renders
-   the paraphrase, the confirmed self-containment failures, and a note
-   that the council was skipped, then exits 3 — seven more reviews of a
-   document that needs restructuring are spend on a draft about to be
-   rewritten. A gate with no MAJOR findings, a gate whose every blocker
-   the judge rejects, or a judge failure on the gate path hands off to
-   the full council (fail-closed: an unverified claim never stops seven
+   its answer carries the paraphrase plus a `blocked` claim. `blocked` is
+   reserved for connection failure in the strict sense: the content of a
+   required step lives in material the envelope does not contain, so the
+   seat cannot paraphrase what the artifact asks at all. Defects of the
+   text — an undefined term, a missing constraint, a section that
+   paraphrases two ways — are findings, never blockers: the council is
+   hired to report them, and reporting requires the run to continue. A
+   `blocked: true` claim goes to the judge with the quoted missing-
+   material evidence; one CONFIRMED blocked claim stops the run: the
+   report renders the paraphrase, the confirmed claim, and a note that
+   the council was skipped, then exits 3. Findings alone — MAJOR
+   included — never stop the gate. A `blocked: false` answer, a judge-
+   rejected claim, or a judge failure on the gate path hands off to the
+   full council (fail-closed: an unverified claim never stops seven
    seats).
 7. **Seats run in parallel** — the remaining seven (implementer, cutter,
    clarity, consistency, completeness, loophole, economy), each with its
@@ -234,9 +240,10 @@ the whole artifact before flagging a gap — a term defined later is not a
 gap). It exists because the other seats find local errors (a sentence, a
 missing constraint) while comprehension failures are connection failures:
 every term defined, every path resolving, and the parts still not fitting
-together. It also runs first as the gate (see the run pipeline): because
-its failure invalidates the premise of every other seat's review, a
-judge-confirmed blocker stops the run before the other seven seats spend.
+together. It also runs first as the gate (see the run pipeline): a
+judge-confirmed `blocked` claim — the one connection failure that
+invalidates the premise of every other seat's review — stops the run
+before the other seven seats spend; its findings never do.
 
 Unlike the other seats, the comprehension answer also carries a top-level
 `paraphrase` (2-5 sentences, prose language follows `language`): how a fresh
@@ -246,6 +253,17 @@ reader reads this document", and keeps it even when the seat raised no
 findings. The author who compares that paraphrase with their own intent
 catches the failure no per-sentence check can see: every part correct, the
 whole reading wrong.
+
+The comprehension answer also carries a top-level `blocked` flag with a
+`blocked_reason`: `true` only when the seat cannot paraphrase what the
+artifact asks because the content of a required step lives outside the
+envelope — a referenced document, checklist, or attachment that was not
+provided. It is a separate signal from the findings list, and the gate
+acts on it alone (see the run pipeline); findings, including MAJOR ones,
+never stop the run. The judge verifies the claim against the artifact
+text alone: the quoted reference must be real and the referenced material
+must be absent from the envelope. The flag defaults to false when absent,
+so a model that ignores the field can only ever hand off to the council.
 
 Seat and judge **lenses are markdown files in the scout source tree**
 (`internal/scout/rules/*.md`), embedded into the binary at build time — the
