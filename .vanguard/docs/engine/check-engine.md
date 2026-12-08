@@ -45,7 +45,9 @@ against its own target's provider [engine.go:Load, check.go:ProvFor].
   checkPath/checkRange; unknown mode is a usage error [check.go:Check].
 - `Observe(ObserveRequest) (*Result, error)` - attests documents; per-document
   refusals; a compare-and-swap conflict aborts the whole run with no partial
-  write [observe.go:Observe]. `Prune` on the request is a standalone gc pass
+  write, and so does an unreadable git state on the write path: a HeadState
+  error refuses every document of that target with the fatal bit and writes
+  nothing [observe.go:Observe]. `Prune` on the request is a standalone gc pass
   that drops lock entries for ids no longer in discovery and refuses to
   combine with a doc id or `--all` [observe.go:prune].
 - `Result{Envelope, Fatals, Refusals}` — one run's envelope plus run-level
@@ -68,7 +70,8 @@ against its own target's provider [engine.go:Load, check.go:ProvFor].
 ## Invariants
 
 - Freshness precedence: stale (any axis) over dirty (uncommitted churn only)
-  over fresh [check.go:evaluateObserved].
+  over fresh; a dirty-query error is never fresh — it reports stale with a
+  `dirty-query` violation on the document [check.go:evaluateObserved].
 - A dirty document carries its what and its next command on the envelope:
   `changed_paths` names the churned files and the document hints name the
   recovery (`commit or stash ... then re-run check`) — a machine consumer
@@ -97,7 +100,12 @@ against its own target's provider [engine.go:Load, check.go:ProvFor].
   dirty-free, non-empty scope — each refusal carries its reason and hint;
   dirty scope refusals also name the offending paths; a detached HEAD warns
   but proceeds; a document violating its declared schema is refused
-  (attesting garbage would launder it into fresh) [observe.go:attest].
+  (attesting garbage would launder it into fresh) [observe.go:attest]. Every
+  git query on this write path fails closed: a HeadState error refuses all
+  documents of that target with the fatal bit ("IO failure") and aborts the
+  run before any write, and a store-provider FileStatus error refuses the
+  document the same way — a git failure never skips its precondition and
+  attests into the unknown [observe.go:Observe, observe.go:attest].
 - Structure violations surface per document as {rule, file, line, message}
   with rules structure_missing_section, structure_section_order,
   structure_duplicate_section, structure_missing_citation,
@@ -127,5 +135,7 @@ fatal bit plus per-document findings, refusal at observe, compliant docs
 clean), and the 0.4.0 multi-target suite (decoupled two-repo lifecycle,
 uncommitted-document refusal via the store provider, git + hash targets
 side by side, primary-target lock byte-identity, fatal vectors for unknown
-target names / missing target paths / lock entries outliving a rename)
+target names / missing target paths / lock entries outliving a rename),
+and the fail-closed vectors (a deleted tracked file as churn, the
+HeadState and FileStatus IO-failure refusals, a dirty-query reported stale)
 [check_test.go, multi_target_test.go].
