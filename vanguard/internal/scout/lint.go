@@ -58,6 +58,27 @@ var secretPatterns = []struct {
 func SanitizeSecrets(artifact string) (string, []LintHit) {
 	lines := strings.Split(artifact, "\n")
 	var hits []LintHit
+	// Mask whole PEM key blocks first: the base64 body between BEGIN and
+	// END is the actual key material — masking only the header line would
+	// still ship the private key to the provider. A block that never ends
+	// masks the rest of the artifact (fail closed over leaking).
+	inKey := false
+	for i := range lines {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, "-----BEGIN") && strings.Contains(trimmed, "PRIVATE KEY-----") {
+			inKey = true
+			lines[i] = "[REDACTED:private_key_block]"
+			hits = append(hits, LintHit{Gate: CheckSecrets, Line: i + 1, Rule: "private_key_block",
+				Severity: SeverityInfo, Detail: "secret-shaped text redacted before model calls"})
+			continue
+		}
+		if inKey {
+			lines[i] = "[REDACTED:private_key_block]"
+			if strings.HasPrefix(trimmed, "-----END") {
+				inKey = false
+			}
+		}
+	}
 	for i := range lines {
 		for _, sp := range secretPatterns {
 			if sp.re.MatchString(lines[i]) {

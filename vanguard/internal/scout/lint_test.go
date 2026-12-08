@@ -122,6 +122,36 @@ func TestSanitizeSecretsComposesOnOneLine(t *testing.T) {
 	}
 }
 
+// The base64 body of a PEM key block is the actual key material: masking
+// only the BEGIN header would still ship the private key to the provider.
+// The header is assembled from parts so secret scanners do not flag the
+// fixture itself.
+func TestSanitizeSecretsMasksPemKeyBody(t *testing.T) {
+	begin := "-----BEGIN " + "RSA PRIVATE KEY-----"
+	end := "-----END " + "RSA PRIVATE KEY-----"
+	artifact := strings.Join([]string{
+		"before",
+		begin,
+		"fake-key-body-line-one",
+		"fake-key-body-line-two",
+		end,
+		"after",
+		"",
+	}, "\n")
+	clean, hits := SanitizeSecrets(artifact)
+	for _, secret := range []string{"fake-key-body-line-one", "fake-key-body-line-two", "BEGIN RSA"} {
+		if strings.Contains(clean, secret) {
+			t.Fatalf("key material %q survived redaction: %q", secret, clean)
+		}
+	}
+	if !strings.Contains(clean, "before\n") || !strings.Contains(clean, "\nafter") {
+		t.Fatalf("text outside the key block must survive: %q", clean)
+	}
+	if len(hits) != 1 || hits[0].Rule != "private_key_block" || hits[0].Line != 2 {
+		t.Fatalf("expected one private_key_block hit at line 2, got %+v", hits)
+	}
+}
+
 func findMarkdownHit(t *testing.T, hits []LintHit, rule string) *LintHit {
 	t.Helper()
 	for i := range hits {
