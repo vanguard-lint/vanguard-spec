@@ -99,8 +99,9 @@ the HEAD blob — the git CLI is never consulted.
 - A missing subtree falls back to the deterministic empty-tree OID; when the
   path is a single file at HEAD, the blob OID is hashed instead, so a file
   watch stays content-sensitive [provider.go:subtreeOID].
-- Unreadable commits (shallow history) read as not-reachable, not errors
-  [provider.go:AnchorReachable].
+- Unreadable commits (shallow history, corruption, a missing object) read
+  as not-reachable, not errors — the failure mode is not diagnosed, the
+  walk simply cannot prove reachability [provider.go:AnchorReachable].
 - Unresolvable refs in range mode are explicit errors naming the ref and
   the fix [provider.go:resolveRef].
 
