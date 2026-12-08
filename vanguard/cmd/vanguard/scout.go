@@ -31,7 +31,7 @@ func scoutCmd() *cobra.Command {
 				// incomplete, artifact unreadable, engine failure — is never
 				// a generic cobra error (exit 1). It fails closed with the
 				// documented execution-or-configuration exit code 4.
-				fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
 				os.Exit(4)
 			}
 			return nil
