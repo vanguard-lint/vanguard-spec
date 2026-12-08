@@ -88,21 +88,22 @@ func (c *modelCaller) recordError(format string, args ...any) {
 }
 
 // ask performs one single-shot call: system + user prompt → answer text.
-// Tools are only offered when the caller carries a registry. Up to three
-// attempts absorb provider flakes: a provider-stated rate-limit reset
-// window is waited out, empty answers get a rising backoff, and anything
-// else keeps the base delay. Context cancellation is never retried
-// (design §12.1).
+// Tools are only offered when the caller carries a registry. Failure
+// retries are class-weighted: rate-limit attempts wait out the
+// provider-stated reset window (floor-delayed when none is parseable) and
+// may run to a wide budget, while empty answers keep the tight rising
+// backoff. Context cancellation is never retried (design §12.1).
 func (c *modelCaller) ask(ctx context.Context, ref ModelRef, system, user string, sessionTag string) (string, error) {
 	return c.askValidated(ctx, ref, system, user, sessionTag, nil)
 }
 
-// askValidated is ask with an optional answer validator riding the same
-// three-attempt budget. A structurally unparseable answer is a transient
-// model formatting failure, not a provider failure, but it burns the same
-// budget: the judge must not lose a MAJOR claim to a malformed verdict
-// JSON when a fresh attempt usually produces a clean one (rc.3: a lone
-// seat is no reason to let a MAJOR claim die unverified).
+// askValidated is ask with an optional answer validator riding a
+// class-weighted attempt budget. A structurally unparseable answer is a
+// transient model formatting failure, not a provider failure, but it
+// burns its own tight budget: the judge must not lose a MAJOR claim to a
+// malformed verdict JSON when a fresh attempt usually produces a clean
+// one (rc.3: a lone seat is no reason to let a MAJOR claim die
+// unverified).
 func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, user, sessionTag string, validate func(string) error) (string, error) {
 	if err := c.cfg.Validate(); err != nil {
 		return "", fmt.Errorf("scout config invalid: %w", err)
@@ -122,7 +123,8 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 	c.st.mu.Unlock()
 
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	budget := otherAttempts
+	for attempt := 0; attempt < budget; attempt++ {
 		sessionID := fmt.Sprintf("scout-%s-%d", sessionTag, seq)
 		if attempt > 0 {
 			sessionID += "-retry"
@@ -138,7 +140,24 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 		if ctx.Err() != nil {
 			return "", err
 		}
-		if attempt < 2 {
+		switch {
+		case isRateLimitErr(err):
+			// Capacity failure: extend the budget once and keep riding
+			// the storm — later attempts are what the wide budget is
+			// for, whatever errors the pool interleaves into it.
+			budget = rateLimitAttempts
+		case isEmptyErr(err):
+			// An empty answer spends tokens and is not cured by
+			// waiting: never extend for it.
+			if attempt+1 >= emptyAttempts {
+				return "", lastErr
+			}
+		default:
+			if attempt+1 >= otherAttempts && budget < rateLimitAttempts {
+				return "", lastErr
+			}
+		}
+		if attempt < budget-1 {
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()
@@ -154,6 +173,54 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 // inside the window), back off rising for empty answers, and keep the
 // base delay for everything else. The reset wait is capped so a
 // pathological reset value cannot stall a run.
+// Attempt budgets per failure class. A rate-limited request is rejected
+// before any token is spent, so retrying it is cheap in tokens and only
+// costs wall clock; the shared pool's red windows run for minutes, which
+// is why the wide budget is measured in tens of attempts. Everything else
+// keeps the tight budget.
+const (
+	rateLimitAttempts = 25
+	emptyAttempts     = 3
+	otherAttempts     = 3
+)
+
+// rateLimitFloor spaces out retries of a rate-limited call that carried
+// no usable reset window: without it a wide attempt budget would burn out
+// inside one red second. Tests shorten it.
+var rateLimitFloor = 2 * time.Second
+
+// isEmptyErr reports the retryable "model returned nothing" failure:
+// scout's own empty-answer wrapper, or the engine's EMPTY_RESPONSE
+// classification for a stream that ended without visible text.
+func isEmptyErr(err error) bool {
+	var empty *emptyAnswerErr
+	if errors.As(err, &empty) {
+		return true
+	}
+	var llmErr *agentloop.LlmError
+	return errors.As(err, &llmErr) && llmErr.Code == agentloop.ErrCodeEmptyResponse
+}
+
+// isRateLimitErr classifies provider-capacity failures: the server stated
+// a reset window, or the error names the rate limit in any of the wire
+// shapes the router emits ("RATE_LIMIT ...", "status=429", "too many
+// requests").
+func isRateLimitErr(err error) bool {
+	var llmErr *agentloop.LlmError
+	if errors.As(err, &llmErr) && llmErr.RetryAfter > 0 {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "rate limit") || strings.Contains(s, "rate_limit") ||
+		strings.Contains(s, "too many requests") || strings.Contains(s, "status=429")
+}
+
+// retryDelay decides how long to wait before the next attempt: honor a
+// provider-stated rate-limit reset window (a fixed 300ms retry would die
+// inside the window), fall back to the rate-limit floor when a
+// rate-limited call carries no parseable reset, back off rising for empty
+// answers, and keep the base delay for everything else. The reset wait is
+// capped so a pathological reset value cannot stall a run.
 func retryDelay(err error, attempt int) time.Duration {
 	var llmErr *agentloop.LlmError
 	if errors.As(err, &llmErr) && llmErr.RetryAfter > 0 {
@@ -161,6 +228,9 @@ func retryDelay(err error, attempt int) time.Duration {
 	}
 	if d := agentloop.ParseRetryAfterDetail(err.Error()); d > 0 {
 		return capDelay(d + 500*time.Millisecond)
+	}
+	if isRateLimitErr(err) {
+		return rateLimitFloor
 	}
 	var empty *emptyAnswerErr
 	if errors.As(err, &empty) {
@@ -192,10 +262,13 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 	cfg := agentloop.DefaultAgentConfig()
 	cfg.Model = ref.Model
 	cfg.Provider = prov.Name
-	// Scout runs its own single retry around each call (ask); the engine's
-	// 7-attempt exponential waterfall would turn one provider failure into
-	// ~50s of hidden waiting.
-	cfg.Retry.MaxRetries = 0
+	// Scout owns retry patience in askValidated (class-weighted budgets);
+	// the engine waterfall must stay a minimal fast re-probe, not a second
+	// retry policy. There is no "never" mode and MaxRetries=0 is normalized
+	// back to the 7-retry exponential default, so one retry at a 1ms delay
+	// is the smallest possible inner layer.
+	cfg.Retry.Mode = agentloop.RetryNormal
+	cfg.Retry.MaxRetries = 1
 	cfg.Retry.InitialDelay = 1 * time.Millisecond
 	cfg.Retry.MaxDelay = 1 * time.Millisecond
 	// Reasoning models spend output budget before the JSON answer; 4096

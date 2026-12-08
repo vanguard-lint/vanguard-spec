@@ -223,8 +223,11 @@ func flakyJudgeMock(t *testing.T, failures int, calls *int) string {
 // fail, the sweep's calls succeed, and the cluster closes CONFIRMED.
 func TestSweepRecoversFailedJudge(t *testing.T) {
 	t.Setenv("SCOUT_TEST_KEY", "test-key")
+	old := rateLimitFloor
+	rateLimitFloor = time.Millisecond
+	t.Cleanup(func() { rateLimitFloor = old })
 	calls := 0
-	baseURL := flakyJudgeMock(t, 3, &calls)
+	baseURL := flakyJudgeMock(t, 2*rateLimitAttempts, &calls)
 	cfg := scoutTestConfig(baseURL)
 	cfg.defaults()
 	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
@@ -237,7 +240,7 @@ func TestSweepRecoversFailedJudge(t *testing.T) {
 	if clusters[0].Verdict != VerdictConfirmed {
 		t.Fatalf("sweep must recover a transient judge failure, got %s (%s)", clusters[0].Verdict, clusters[0].ClosingRule)
 	}
-	if calls < 4 {
+	if calls < rateLimitAttempts+1 {
 		t.Fatalf("expected wave retries plus a sweep call, got %d calls", calls)
 	}
 }
