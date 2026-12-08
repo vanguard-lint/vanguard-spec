@@ -86,7 +86,6 @@ type FixProposal struct {
 	Seat        string   `json:"seat,omitempty"`
 }
 
-// Finding is one seat (or mechanical gate) observation in English schema.
 // SeatStaffing records seats staffed with more than one model ref (the
 // staffing that widened the council beyond one instance per role).
 type SeatStaffing struct {

@@ -161,7 +161,9 @@ func TestConfigValidateFailures(t *testing.T) {
 		func(c *Config) { c.Providers[0].BaseURL = "" },
 		func(c *Config) { c.Providers[0].APIKeyEnv = "" },
 		func(c *Config) { c.Providers[0].Models = nil },
-		func(c *Config) { c.SeatModels = map[string]ModelRefList{"nonexistent_seat": {{Provider: "p", Model: "m1"}}} },
+		func(c *Config) {
+			c.SeatModels = map[string]ModelRefList{"nonexistent_seat": {{Provider: "p", Model: "m1"}}}
+		},
 	}
 	for i, mutate := range cases {
 		cfg := scoutTestConfig("https://example.test")

@@ -82,11 +82,11 @@ var CouncilSeats = []SeatName{SeatImplementer, SeatCutter, SeatClarity,
 // Config is .vanguard/scout.yaml. Prompt/schema fields are always English;
 // `Language` only controls the prose language of rationales and reports.
 type Config struct {
-	Language      string              `yaml:"language"`       // prose language, default "en"
-	WorkspaceRoot string              `yaml:"workspace_root"` // default: repo root containing .vanguard
-	Providers     []ProviderConfig    `yaml:"providers"`
+	Language      string                  `yaml:"language"`       // prose language, default "en"
+	WorkspaceRoot string                  `yaml:"workspace_root"` // default: repo root containing .vanguard
+	Providers     []ProviderConfig        `yaml:"providers"`
 	SeatModels    map[string]ModelRefList `yaml:"seat_models"` // seat name -> staffing (default: first provider model)
-	JudgeModel    ModelRef            `yaml:"judge_model"`
+	JudgeModel    ModelRef                `yaml:"judge_model"`
 }
 
 // UserConfigDir returns the user-level scout config directory (~/.vanguard).
@@ -134,11 +134,11 @@ func LoadUser() (*Config, error) {
 // userYAML renders the wiring file cleanly: empty fields are omitted so the
 // user file carries only what is set.
 type userYAML struct {
-	Language      string              `yaml:"language,omitempty"`
-	WorkspaceRoot string              `yaml:"workspace_root,omitempty"`
-	Providers     []ProviderConfig    `yaml:"providers,omitempty"`
+	Language      string                  `yaml:"language,omitempty"`
+	WorkspaceRoot string                  `yaml:"workspace_root,omitempty"`
+	Providers     []ProviderConfig        `yaml:"providers,omitempty"`
 	SeatModels    map[string]ModelRefList `yaml:"seat_models,omitempty"`
-	JudgeModel    *ModelRef           `yaml:"judge_model,omitempty"`
+	JudgeModel    *ModelRef               `yaml:"judge_model,omitempty"`
 }
 
 // SaveUser writes the wiring fields (providers, model assignments, language,
@@ -309,7 +309,6 @@ func (c *Config) PrimaryRef() (ModelRef, error) {
 	return ModelRef{}, fmt.Errorf("no models configured: add a provider with `vanguard scout config provider add`")
 }
 
-// RefFor returns the model for a seat, falling back to the primary.
 // RefsFor returns the staffing of a seat: the configured list when it
 // carries at least one complete ref, otherwise the primary as the single
 // default instance.
