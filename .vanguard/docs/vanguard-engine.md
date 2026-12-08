@@ -105,7 +105,12 @@ the design canon stays authoritative.
   is attribution only.
 - Observe is the only lock writer, with per-document refusals, monotonic
   observed_at, the skew guard, fail-closed refusal when a git state
-  query errors, and an atomic compare-and-swap write.
+  query errors, and an atomic compare-and-swap write whose ownership
+  fence aborts a stolen-token writer before the rename.
+- In the agent loop, a turn queued behind a running one is rejected
+  when a session reset lands first: ResetSession bumps an epoch on the
+  agent and queued turns from before the reset abort instead of running
+  on the deleted session and resurrecting it with their final persist.
 - Exit bits compose by OR: 1 fatal, 2 stale, 4 dirty, 8 gaps under strict,
   16 binding failed, 32 affected in range.
 
