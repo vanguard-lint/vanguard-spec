@@ -19,7 +19,8 @@ type ReviewOptions struct {
 }
 
 // Review runs the full pipeline: secret redaction, mechanical findings,
-// reference check, the seven-seat council, chairman clustering, verdicts.
+// reference check, the comprehension gate, the remaining council seats,
+// chairman clustering, verdicts.
 func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *Proposals, error) {
 	cfg.defaults()
 	if err := cfg.Validate(); err != nil {
@@ -114,41 +115,87 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	responded := 0
-	for i, seat := range roster {
-		for _, ref := range staffing[i] {
-			wg.Add(1)
-			go func(seat SeatName, ref ModelRef) {
-				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				reg, terr := buildSeatTools(ws, seat)
-				if terr != nil {
-					caller.recordError("seat %s: build tools: %v", seat, terr)
-					return
-				}
-				c := caller.withTools(reg)
-				found, warns, paraphrase, serr := runSeat(ctx, c, seat, ref, lenses[string(seat)], clean, lint, refs, lineCount)
-				for _, w := range warns {
-					caller.recordError("%s", w)
-				}
-				if serr != nil {
-					caller.recordError("%v", serr)
-					return
-				}
-				mu.Lock()
-				responded++
-				all = append(all, found...)
-				// The comprehension paraphrase is a report deliverable, not a
-				// finding: one entry per responded comprehension instance,
-				// printed first in the text report (design §Council).
-				if seat == SeatComprehension && paraphrase != "" {
-					rep.Paraphrases = append(rep.Paraphrases, paraphrase)
-				}
-				mu.Unlock()
-			}(seat, ref)
+	launch := func(seat SeatName, ref ModelRef) {
+		defer wg.Done()
+		sem <- struct{}{}
+		defer func() { <-sem }()
+		reg, terr := buildSeatTools(ws, seat)
+		if terr != nil {
+			caller.recordError("seat %s: build tools: %v", seat, terr)
+			return
+		}
+		c := caller.withTools(reg)
+		found, warns, paraphrase, serr := runSeat(ctx, c, seat, ref, lenses[string(seat)], clean, lint, refs, lineCount)
+		for _, w := range warns {
+			caller.recordError("%s", w)
+		}
+		if serr != nil {
+			caller.recordError("%v", serr)
+			return
+		}
+		mu.Lock()
+		responded++
+		all = append(all, found...)
+		// The comprehension paraphrase is a report deliverable, not a
+		// finding: one entry per responded comprehension instance,
+		// printed first in the text report (design §Council).
+		if seat == SeatComprehension && paraphrase != "" {
+			rep.Paraphrases = append(rep.Paraphrases, paraphrase)
+		}
+		mu.Unlock()
+	}
+	runPhase := func(match func(SeatName) bool) {
+		for i, seat := range roster {
+			if !match(seat) {
+				continue
+			}
+			for _, ref := range staffing[i] {
+				wg.Add(1)
+				go launch(seat, ref)
+			}
+		}
+		wg.Wait()
+	}
+
+	// Phase 1 — the comprehension gate (design §Run pipeline): the seat
+	// runs alone first. A judge-confirmed MAJOR blocker stops the run
+	// before seven more reviews spend tokens on a draft about to be
+	// restructured; anything less hands off to the full council.
+	runPhase(func(s SeatName) bool { return s == SeatComprehension })
+	compFindings := filterSeat(all, SeatComprehension)
+	if len(compFindings) > 0 {
+		gate := append(append([]Finding{}, mech...), compFindings...)
+		for i := range gate {
+			gate[i].ID = fmt.Sprintf("F%03d", i+1)
+		}
+		verifyQuotes(clean, gate)
+		gateClusters := clusterFindings(gate)
+		caller.closeVerdicts(ctx, clean, gateClusters, gate)
+		blocked := false
+		for _, cl := range gateClusters {
+			if cl.Verdict == VerdictConfirmed && cl.Severity == SeverityMajor &&
+				containsSeat(cl.Seats, string(SeatComprehension)) {
+				blocked = true
+				break
+			}
+		}
+		if blocked {
+			rep.SeatsResponded = responded
+			rep.Findings = gate
+			rep.Clusters = gateClusters
+			rep.OpenMajor = openMajorCount(gateClusters)
+			errs = append(errs, "council skipped: the comprehension seat confirmed a "+
+				"self-containment failure; fix it and re-run to review the rest")
+			rep.Errors = errs
+			rep.Usage = usage
+			rep.UsageByTag = caller.usageTags()
+			return rep, proposals, nil
 		}
 	}
-	wg.Wait()
+
+	// Phase 2 — the remaining council; comprehension findings join the
+	// same clustering (merged clusters are re-judged whole).
+	runPhase(func(s SeatName) bool { return s != SeatComprehension })
 	rep.SeatsResponded = responded
 
 	// Fail-closed: a council with no seat votes is an execution failure,
@@ -194,6 +241,17 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	rep.Usage = usage
 	rep.UsageByTag = caller.usageTags()
 	return rep, proposals, nil
+}
+
+// filterSeat returns the findings reported by one seat role.
+func filterSeat(findings []Finding, seat SeatName) []Finding {
+	var out []Finding
+	for _, f := range findings {
+		if SeatName(f.Seat) == seat {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // quoteSpan locates the first occurrence of quote in the artifact using the
