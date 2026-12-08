@@ -95,6 +95,15 @@ vanguard scout config migrate                               # one-time wiring sp
 - Configuration errors fail closed before any model call (exit 4, never a
   partial or "clean" run).
 
+### First-run checklist
+
+1. `vanguard init` at the repository root.
+2. `vanguard scout config provider add --base-url <url> --api-key-env <ENV> --model <name>`.
+3. `vanguard scout config model set judge <provider>/<model>`.
+4. `vanguard scout config model set <seat> <provider>/<model>` for every seat.
+5. Export the API key under the env var named by `--api-key-env`.
+6. Smoke-run one small file: `vanguard scout docs/short-spec.md -f json`.
+
 ## Running a review
 
 `scout` takes exactly one file per invocation:
@@ -169,6 +178,9 @@ clustering, judge on MAJOR clusters, report.
 - A failure that survives the sweep leaves the cluster UNVERIFIED_SUSPICION
   and records an execution error. Rerun the file; never report such a run as
   clean and never treat judge-failed clusters as rejected findings.
+- Pair this with the seat-health check (`seats_responded` vs
+  `seats_total`) and the Degraded-councils guidance below - provider
+  trouble rarely hits the judge alone.
 
 ### Gate blocks (rc.5 semantics)
 - The comprehension seat runs first, alone. Its `blocked` claim is true ONLY
@@ -184,6 +196,9 @@ clustering, judge on MAJOR clusters, report.
 - If a run blocks on in-text defects, you are on a pre-rc.5 build: upgrade
   and rerun. If the block is legitimate, ask the user to attach the missing
   document and rerun.
+- If the referenced document is optional, the block is not legitimate:
+  provide it, or drop the framing that presents it as required. Never edit
+  the artifact just to silence the gate.
 
 ### Degraded councils and rate limits
 - `degraded: true` or `seats_responded < seats_total`: provider failures
@@ -198,6 +213,18 @@ clustering, judge on MAJOR clusters, report.
 - Configuration or execution failure: missing provider, unset API key env,
   unknown model ref, unreadable artifact, or no seat responding. Check
   `scout config provider list` and the env var, then re-run.
+
+## Multi-file sweeps
+
+`scout` reviews one file per invocation - a sweep is a loop, not a bigger
+command. For each file: run scout, then check the report's health before
+trusting it (`degraded`, `seats_responded` vs `seats_total`, `errors`);
+flag low-trust runs for a rerun instead of summarizing them as normal.
+Then aggregate: `open_major` per file plus a cluster table (id, kind,
+severity, verdict, seats, representative quote), leading with the
+comprehension paraphrase where it helps. Post the summary for humans; the
+sweep is reporting-only - no auto-fix, no auto-PR. Stagger runs and
+schedule off-peak to dodge rate limits and killed runs.
 
 ## CI/CD
 
@@ -245,6 +272,11 @@ clustering, judge on MAJOR clusters, report.
   |---|---|---|
   | rc.2 | judge swallowed findings on rate limit | rc.3 (retries + window wait + sweep) |
   | rc.4 | gate blocked on ordinary in-text defects | rc.5 (blocks only absent referenced material) |
+
+  After upgrading, rerun previous reviews: reports from buggy versions are
+  not comparable, and pre-upgrade findings must be re-verified. The modern
+  full council costs more - runs are slower and rate-limit sensitive. One
+  file per invocation, stagger consecutive runs, schedule off-peak.
 
 ## Quick reference
 
