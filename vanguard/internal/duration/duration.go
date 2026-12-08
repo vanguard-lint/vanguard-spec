@@ -41,8 +41,10 @@ func Parse(s string) (time.Duration, error) {
 	}
 	// Overflow guard: time.Duration is nanoseconds in an int64 (~292 years).
 	// A larger declaration wraps negative, which downstream reads as "clock
-	// disabled" — fail loud instead.
-	if maxHours := int64(math.MaxInt64) / int64(time.Hour); int64(n)*unitHours(unit) > maxHours {
+	// disabled" — fail loud instead. Compare by division: multiplying inside
+	// the guard overflows first (2^62 days wrapped to zero and sailed
+	// through as "clock disabled").
+	if uh := unitHours(unit); uh > 0 && int64(n) > int64(math.MaxInt64)/int64(time.Hour)/uh {
 		return 0, fmt.Errorf("duration %q overflows time.Duration (max ~292y) — cap the value", s)
 	}
 	switch unit {
