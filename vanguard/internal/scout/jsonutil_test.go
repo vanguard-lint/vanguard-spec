@@ -72,7 +72,7 @@ func TestParseFindingsDiscardsInvalid(t *testing.T) {
 		{"kind":"NOPE","severity":"MINOR","evidence":"quoted","from_line":1,"to_line":1,"quote":"x"},
 		{"kind":"BLOAT","severity":"WEIRD","evidence":"quoted","from_line":2,"to_line":2,"quote":"y"}
 	]}`
-	findings, warnings, err := parseFindings(answer, "clarity", 5)
+	findings, warnings, _, err := parseFindings(answer, "clarity", 5)
 	if err != nil {
 		t.Fatalf("parseFindings: %v", err)
 	}

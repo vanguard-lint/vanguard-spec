@@ -65,19 +65,20 @@ func (l ModelRefList) MarshalYAML() (interface{}, error) {
 type SeatName string
 
 const (
-	SeatImplementer  SeatName = "implementer"
-	SeatCutter       SeatName = "cutter"
-	SeatClarity      SeatName = "clarity"
-	SeatConsistency  SeatName = "consistency"
-	SeatCompleteness SeatName = "completeness"
-	SeatLoophole     SeatName = "loophole"
-	SeatEconomy      SeatName = "economy"
-	SeatJudge        SeatName = "judge"
+	SeatImplementer   SeatName = "implementer"
+	SeatCutter        SeatName = "cutter"
+	SeatClarity       SeatName = "clarity"
+	SeatConsistency   SeatName = "consistency"
+	SeatCompleteness  SeatName = "completeness"
+	SeatLoophole      SeatName = "loophole"
+	SeatEconomy       SeatName = "economy"
+	SeatComprehension SeatName = "comprehension"
+	SeatJudge         SeatName = "judge"
 )
 
 // CouncilSeats is the seat roster: every file gets the full council.
 var CouncilSeats = []SeatName{SeatImplementer, SeatCutter, SeatClarity,
-	SeatConsistency, SeatCompleteness, SeatLoophole, SeatEconomy}
+	SeatConsistency, SeatCompleteness, SeatLoophole, SeatEconomy, SeatComprehension}
 
 // Config is .vanguard/scout.yaml. Prompt/schema fields are always English;
 // `Language` only controls the prose language of rationales and reports.

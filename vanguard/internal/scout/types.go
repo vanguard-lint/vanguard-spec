@@ -162,6 +162,11 @@ type RunReport struct {
 	// Rules maps seat/judge -> the external rule file (store-relative) whose
 	// lens replaced the built-in one; absent when every lens is built-in.
 	Rules map[string]string `json:"rules,omitempty"`
+	// Paraphrases holds the comprehension seat's top-level paraphrase — how
+	// a fresh reader reads the document — one entry per responded
+	// comprehension instance. Report deliverable, not a finding: printed
+	// first in the text report and kept even when findings are empty.
+	Paraphrases []string `json:"paraphrases,omitempty"`
 	// ExecutionFailed marks provider-level failure (no seat responded):
 	// exit 4, never a silent "clean".
 	ExecutionFailed bool `json:"execution_failed,omitempty"`

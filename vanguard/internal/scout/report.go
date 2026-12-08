@@ -14,6 +14,16 @@ func RenderText(rep *RunReport, proposals []FixProposal) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "scout: %s\n", fileBase(rep.Artifact))
 
+	// The comprehension paraphrase leads the report: the author reads how a
+	// fresh reader understood the document before anything else — a wrong
+	// reading here is a finding no per-sentence check can produce.
+	if len(rep.Paraphrases) > 0 {
+		b.WriteString("\n== How a fresh reader reads this document ==\n")
+		for _, p := range rep.Paraphrases {
+			fmt.Fprintf(&b, "  %s\n", strings.ReplaceAll(p, "\n", "\n  "))
+		}
+	}
+
 	if len(rep.Lint) > 0 {
 		b.WriteString("\n== Mechanical checks ==\n")
 		for _, h := range rep.Lint {

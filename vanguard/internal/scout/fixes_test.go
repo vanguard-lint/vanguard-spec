@@ -94,7 +94,7 @@ func TestMajorWithoutQuoteOrScenarioDowngraded(t *testing.T) {
 		{"kind":"BLOAT","severity":"MAJOR","evidence":"quoted","from_line":2,"to_line":2,"quote":"y","rationale":"r","failure_scenario":"disk fills up"},
 		{"kind":"UNTESTABLE","severity":"MAJOR","evidence":"quoted","from_line":3,"to_line":3,"quote":"z","rationale":"r"}
 	]}`
-	findings, warnings, err := parseFindings(answer, "clarity", 5)
+	findings, warnings, _, err := parseFindings(answer, "clarity", 5)
 	if err != nil {
 		t.Fatalf("parseFindings: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestSeatEvidenceCappedAtQuoted(t *testing.T) {
 		{"kind":"AMBIGUOUS","severity":"MAJOR","evidence":"mechanical","from_line":1,"to_line":1,"quote":"x","rationale":"r","failure_scenario":"s"},
 		{"kind":"BLOAT","severity":"MAJOR","evidence":"reproduced","from_line":2,"to_line":2,"quote":"y","rationale":"r","failure_scenario":"s"}
 	]}`
-	findings, _, err := parseFindings(answer, "clarity", 5)
+	findings, _, _, err := parseFindings(answer, "clarity", 5)
 	if err != nil {
 		t.Fatalf("parseFindings: %v", err)
 	}
