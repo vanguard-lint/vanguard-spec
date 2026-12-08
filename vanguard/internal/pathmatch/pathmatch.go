@@ -230,69 +230,83 @@ func hasMeta(s string) bool {
 
 // Match reports whether path matches the canonical glob.
 func Match(canonical, path string) bool {
-	return matchSegs(strings.Split(canonical, "/"), strings.Split(path, "/"))
+	return matchSegs(strings.Split(canonical, "/"), strings.Split(path, "/"), 0, 0, map[[2]int]bool{})
 }
 
-func matchSegs(gi, pj []string) bool {
-	if len(gi) == 0 {
-		return len(pj) == 0
+// matchSegs matches glob segments gi[i:] against path segments pj[j:]. The
+// memo records segment-index pairs already proven unmatchable — without it
+// an adversarial glob ("*a*a*a*…b" against a long path) backtracks
+// exponentially and a check run hangs (bug sweep F2; see hang_test).
+func matchSegs(gi, pj []string, i, j int, memo map[[2]int]bool) bool {
+	if i == len(gi) {
+		return j == len(pj)
 	}
-	if gi[0] == "**" {
-		for k := 0; k <= len(pj); k++ {
-			if matchSegs(gi[1:], pj[k:]) {
-				return true
+	key := [2]int{i, j}
+	if memo[key] {
+		return false
+	}
+	var ok bool
+	switch {
+	case gi[i] == "**":
+		for k := j; k <= len(pj); k++ {
+			if matchSegs(gi, pj, i+1, k, memo) {
+				ok = true
+				break
 			}
 		}
-		return false
+	case j < len(pj) && matchSegment(gi[i], pj[j]):
+		ok = matchSegs(gi, pj, i+1, j+1, memo)
 	}
-	if len(pj) == 0 {
-		return false
+	if !ok {
+		memo[key] = true
 	}
-	if !matchSegment(gi[0], pj[0]) {
-		return false
-	}
-	return matchSegs(gi[1:], pj[1:])
+	return ok
 }
 
 // matchSegment matches one path segment against one glob segment, supporting
-// *, ?, classes, and escapes.
+// *, ?, classes, and escapes. The memo records (pattern, text) index pairs
+// already proven unmatchable: "*a*a*…b" against a long segment backtracks
+// exponentially without it.
 func matchSegment(pattern, s string) bool {
-	if pattern == "" {
-		return s == ""
+	return matchSegmentAt(pattern, 0, s, 0, map[[2]int]bool{})
+}
+
+func matchSegmentAt(pattern string, pi int, s string, si int, memo map[[2]int]bool) bool {
+	if pi == len(pattern) {
+		return si == len(s)
 	}
-	switch pattern[0] {
+	key := [2]int{pi, si}
+	if memo[key] {
+		return false
+	}
+	var ok bool
+	switch pattern[pi] {
 	case '*':
-		for k := 0; k <= len(s); k++ {
-			if matchSegment(pattern[1:], s[k:]) {
-				return true
+		for k := si; k <= len(s); k++ {
+			if matchSegmentAt(pattern, pi+1, s, k, memo) {
+				ok = true
+				break
 			}
 		}
-		return false
 	case '?':
-		if s == "" {
-			return false
-		}
-		return matchSegment(pattern[1:], s[1:])
+		ok = si < len(s) && matchSegmentAt(pattern, pi+1, s, si+1, memo)
 	case '[':
-		end, ok := classEnd(pattern)
-		if !ok {
-			return false // validation rejects this; never matches
+		end, valid := classEnd(pattern[pi:])
+		if !valid {
+			ok = false // validation rejects this; never matches
+		} else if si < len(s) && classMatches(pattern[pi:pi+end+1], s[si]) {
+			ok = matchSegmentAt(pattern, pi+end+1, s, si+1, memo)
 		}
-		if s == "" || !classMatches(pattern[:end+1], s[0]) {
-			return false
-		}
-		return matchSegment(pattern[end+1:], s[1:])
 	case '\\':
-		if len(pattern) < 2 || s == "" || s[0] != pattern[1] {
-			return false
-		}
-		return matchSegment(pattern[2:], s[1:])
+		ok = len(pattern)-pi >= 2 && si < len(s) && s[si] == pattern[pi+1] &&
+			matchSegmentAt(pattern, pi+2, s, si+1, memo)
 	default:
-		if s == "" || s[0] != pattern[0] {
-			return false
-		}
-		return matchSegment(pattern[1:], s[1:])
+		ok = si < len(s) && s[si] == pattern[pi] && matchSegmentAt(pattern, pi+1, s, si+1, memo)
 	}
+	if !ok {
+		memo[key] = true
+	}
+	return ok
 }
 
 func classEnd(pattern string) (int, bool) {

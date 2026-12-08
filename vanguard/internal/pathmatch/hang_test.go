@@ -47,6 +47,36 @@ func truncate(s string) string {
 	return s
 }
 
+func boundedMatch(t *testing.T, canonical, path string) {
+	t.Helper()
+	done := make(chan struct{}, 1)
+	go func() {
+		_ = Match(canonical, path)
+		done <- struct{}{}
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("glob match hung: %q against %q", truncate(canonical), truncate(path))
+	}
+}
+
+// Q-3.b-3 covers expansion and canonicalization; the matching hot path
+// itself was left uncovered and backtracked exponentially (bug sweep F2:
+// a legal-shape glob "*a×10…b" against a 40-char path ran 29 seconds).
+// Memoization made these cases polynomial; they must stay fast.
+func TestAdversarialMatchNeverHang(t *testing.T) {
+	cases := [][2]string{
+		{strings.Repeat("*a", 10) + "*b", strings.Repeat("a", 40) + "x"},
+		{strings.Repeat("*a", 12) + "*b", strings.Repeat("a", 60) + "x"},
+		{"**/**/**/**/**/**/z", strings.Repeat("a/", 30) + "b"},
+		{strings.Repeat("*?", 20), strings.Repeat("a", 40)},
+	}
+	for _, c := range cases {
+		boundedMatch(t, c[0], c[1])
+	}
+}
+
 func TestAdversarialGlobsNeverHang(t *testing.T) {
 	cases := []string{
 		"src/{a{a{a{a{a{a{a{a{a{a",
