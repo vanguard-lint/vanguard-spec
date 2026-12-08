@@ -2,6 +2,17 @@ package config
 
 import "testing"
 
+// A second YAML document after "---" must be fatal: a single Decode call
+// silently ignored it, so config the reviewer approved was never applied.
+func TestMultiDocumentConfigRejected(t *testing.T) {
+	if _, err := Decode([]byte("version: 1\n---\nversion: 1\n")); err == nil {
+		t.Fatal("a second yaml document must be fatal")
+	}
+	if _, err := Decode([]byte("version: 1\n")); err != nil {
+		t.Fatalf("single-document config rejected: %v", err)
+	}
+}
+
 func TestDefaults(t *testing.T) {
 	cfg, err := Decode([]byte("version: 1\n"))
 	if err != nil {

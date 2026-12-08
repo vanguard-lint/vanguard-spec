@@ -97,6 +97,15 @@ func Decode(data []byte) (*Config, error) {
 	if err := dec.Decode(&root); err != nil && err != io.EOF {
 		return nil, fmt.Errorf("vanguard.yaml is not valid YAML: %w", err)
 	}
+	// A second YAML document after "---" is silently ignored by a single
+	// Decode call — config the reviewer thought they approved would never
+	// be applied. Fail closed instead (empty file = zero documents = fine).
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err != nil && err != io.EOF {
+		return nil, fmt.Errorf("vanguard.yaml is not valid YAML: %w", err)
+	} else if err == nil {
+		return nil, fmt.Errorf("vanguard.yaml must contain exactly one YAML document — a second document after '---' would be silently ignored")
+	}
 	if err := rejectAnchors(&root); err != nil {
 		return nil, err
 	}
