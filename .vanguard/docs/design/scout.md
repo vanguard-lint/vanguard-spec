@@ -79,7 +79,7 @@ to tell a real trap from a taste complaint.
 | Interactive provider setup (TUI) | declarative config + `scout config` subcommands | fits vanguard's cobra surface |
 | HITL queue with `question_job` routing | open MAJOR clusters listed for the human in the report | no server to route through |
 | Tier-0 blocking gates (required sections, line budgets, self-containment, ambiguous words, emphasis) | removed; encoding and mojibake stay as mechanical findings, the secret scan becomes redaction | scout is a reviewer, not a gatekeeper; structure demands were policy disguised as hygiene |
-| prompt/skill/spec kind system with criticality tiers | removed; one full eight-seat council for every file | kind selected seat rosters and gates the author never asked for |
+| prompt/skill/spec kind system with criticality tiers | removed; one eight-seat council for every file, gated only by a judge-confirmed self-containment failure | kind selected seat rosters and gates the author never asked for |
 | golden.json sidecar | removed | it fed the probe; the probe is gone |
 | plan-only probe with Jaccard divergence | removed | exact-match over free-form plans measures wording noise; the revival precondition is a stub-tool sandbox |
 | `scout review` and `scout lint` subcommands | one command: `vanguard scout <file>` | one job, one command |
@@ -146,17 +146,29 @@ is spent:
 5. **Reference check** — a code sweep extracts backticked paths and tool
    names and verifies them; unresolved paths become mechanical PHANTOM_REF
    findings.
-6. **Seats run in parallel** — all eight (implementer, cutter, clarity,
-   consistency, completeness, loophole, economy, comprehension), each with
-   its lens plus the shared output contract and the mechanical context
-   above.
-7. **Chairman** — cluster same-kind overlapping findings, then verdicts:
+6. **Comprehension gate** — the comprehension seat runs first, alone, and
+   its answer carries the paraphrase. MAJOR findings it raises go straight
+   to the judge. One CONFIRMED blocker stops the run: the report renders
+   the paraphrase, the confirmed self-containment failures, and a note
+   that the council was skipped, then exits 3 — seven more reviews of a
+   document that needs restructuring are spend on a draft about to be
+   rewritten. A gate with no MAJOR findings, a gate whose every blocker
+   the judge rejects, or a judge failure on the gate path hands off to
+   the full council (fail-closed: an unverified claim never stops seven
+   seats).
+7. **Seats run in parallel** — the remaining seven (implementer, cutter,
+   clarity, consistency, completeness, loophole, economy), each with its
+   lens plus the shared output contract and the mechanical context above.
+   When the run continues past the gate, the comprehension seat's
+   findings join the same clustering.
+8. **Chairman** — cluster same-kind overlapping findings, then verdicts:
    mechanical evidence confirms, every MAJOR cluster goes to the judge
    (a lone seat included — the loophole seat is alone by rule), everything
    non-MAJOR stays UNVERIFIED_SUSPICION.
-8. **Judge** — anonymous verification for the targeted clusters.
-9. **Report** — text to stdout or JSON via `-o`; exit 0 clean, 3 when open
-   MAJOR clusters remain, 4 on execution failure (no seat responded).
+9. **Judge** — anonymous verification for the targeted clusters.
+10. **Report** — text to stdout or JSON via `-o`; exit 0 clean, 3 when open
+    MAJOR clusters remain (a gate-stopped run exits here), 4 on execution
+    failure (no seat responded).
 
 ### Mechanical findings, not gates
 
@@ -214,7 +226,9 @@ the whole artifact before flagging a gap — a term defined later is not a
 gap). It exists because the other seats find local errors (a sentence, a
 missing constraint) while comprehension failures are connection failures:
 every term defined, every path resolving, and the parts still not fitting
-together.
+together. It also runs first as the gate (see the run pipeline): because
+its failure invalidates the premise of every other seat's review, a
+judge-confirmed blocker stops the run before the other seven seats spend.
 
 Unlike the other seats, the comprehension answer also carries a top-level
 `paraphrase` (2-5 sentences, prose language follows `language`): how a fresh
@@ -363,6 +377,11 @@ traced.
    sweep leaves the cluster UNVERIFIED_SUSPICION and is recorded as an
    execution error in the report. A judge failure never fabricates
    CONFIRMED or REJECTED.
+7. The gate judge calls fail on the comprehension path (rate limit, empty
+   answer, provider error): the run continues with the full council — an
+   unverified blocker never stops seven seats. The retry and sweep
+   semantics of case 6 apply first; only a run that still has no verdict
+   continues past the gate.
 
 ## Alternatives Considered
 
@@ -394,9 +413,10 @@ traced.
    (`internal/agentloop`) is vendored in this repository, stdlib-only.
 2. **Fail-closed everywhere**: config errors abort before any model call; an
    unrunnable council is exit 4, never clean.
-3. **Cost ceilings by construction**: eight seat calls per run; judge calls
-   only run on MAJOR clusters; every call is accounted per seat in the
-   report.
+3. **Cost ceilings by construction**: up to eight seat calls per run — a
+   judge-confirmed self-containment failure stops after the comprehension
+   seat and its gate judge calls; judge calls only run on MAJOR clusters;
+   every call is accounted per seat in the report.
 4. **No writes**: no tool writes to disk; the only file scout writes is the
    report path given via `-o`.
 5. **Secret hygiene**: secret-shaped text is redacted before it leaves the
@@ -433,7 +453,8 @@ Implemented in `vanguard/internal/scout` and `vanguard/cmd/vanguard/scout.go`:
 8. Secret-shaped text is masked before any provider call, including tool
    output; each redaction is named in the report.
 9. Model call counts and token usage are reported per run and per seat.
-10. Every file gets the full eight-seat council; no kind, criticality, or
+10. Every file gets the full eight-seat council unless a judge-confirmed
+    self-containment failure stops the run first; no kind, criticality, or
     tier input exists anywhere in the CLI or config.
 
 ## Dependencies
