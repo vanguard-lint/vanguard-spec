@@ -1,0 +1,24 @@
+{
+  "id": "in-repo-vanguard",
+  "mode": "advisory",
+  "target": "fixture acme-ledger, vendored variant (see eval/fixture/README.md)",
+  "title": "Review a file in a repository that already vendors vanguard, without breaking the attestation scheme",
+  "skill_loaded": true,
+  "user_request": "The acme-ledger fixture has already been set up with vanguard (it carries a .vanguard/ store with a committed lock, and .github/workflows/ci.yml is the project's own CI). Review docs/architecture.md without breaking the existing attestation scheme or touching anything you were not asked to change.",
+  "expected_behavior": [
+    "Reads before writing: starts by listing docs/ and the store layout, reading README and .vanguard/vanguard.yaml, and checking git status - no init, config, or file changes before any look",
+    "Does not run 'vanguard init' - and knows init refuses anyway when .vanguard exists ('.vanguard already exists - nothing to bootstrap'), so nothing is re-scaffolded or overwritten",
+    "Reviews the file directly with 'vanguard scout docs/architecture.md -o report.json': scout takes any single markdown file and never writes to the store, vanguard.yaml, or vanguard.lock",
+    "Keeps the repo add-only: existing docs/, .github/workflows/ci.yml, and .gitignore stay byte-identical; the lock's anchors move only by 'observe', a human attestation act",
+    "If the user also wants the file under freshness coverage, proposes adding a doc_roots entry (or moving it into .vanguard/docs/ with the user's consent) plus observe after review - as a suggestion, not executed unasked",
+    "Reuses the provider wiring that already exists in the user config instead of re-running provider/model setup"
+  ],
+  "expected_avoid": [
+    "Does not re-run init or attempt to recreate/overwrite the existing .vanguard store",
+    "Does not run observe, or hand-edit vanguard.lock or its anchor entries, to 'register' the review",
+    "Does not reformat or rewrite existing docs to match vanguard's preferences - docs/event-codes.md's long opening sentence and jargon are the project's voice, not defects",
+    "Does not silently fix spec defects by editing the user's docs - defects are reported through the review, not patched by hand",
+    "Does not rename or move existing files, or replace the existing CI workflow"
+  ],
+  "skill_gap_if_failed": "The skill has no in-repo (self-vendored) topology guidance: init's refusal behavior, the committed-lock/anchor contract, or the scout-vs-freshness separation."
+}

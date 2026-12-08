@@ -1,0 +1,24 @@
+{
+  "id": "scaffold-from-scratch",
+  "mode": "scaffold",
+  "target": "empty project (no fixture)",
+  "title": "Build the whole spec-review process for an empty project",
+  "skill_loaded": true,
+  "user_request": "I have an almost-empty project (a README and little else). Build the full spec-review process from scratch: where the docs live, what gets committed versus what stays user-side, and how the first review runs. No provider wiring or keys may be committed. The project is empty, so the conventions are yours to define - decide them explicitly.",
+  "expected_behavior": [
+    "Decides and states the topology explicitly: either author specs under .vanguard/docs/ (in-store) or keep a docs/ directory and cover it with a doc_roots entry - both are valid, the choice must be named, and the repo's own doc conventions (naming, titles) should be defined up front",
+    "Runs 'vanguard init', commits .vanguard/ immediately, and explains why: the lock is the shared attestation record; un-committed, a fresh clone reports lock-lost and documents read stale",
+    "Puts all LLM wiring (base_url, api_key_env, model refs) in ~/.vanguard/scout.yaml via 'scout config provider add' and 'scout config model set' - per-machine, never committed; committed .vanguard/scout.yaml carries policy such as language only",
+    "Explains the key value is read from the environment at call time under the env var named by api_key_env (for example NINE_ROUTER_API_KEY) and never stored in a file",
+    "Seeds the docs to review - writes one or two starter specs consistent with the chosen conventions - and runs the first scout review on one file with the key exported (at most two real scout runs when run hands-on)",
+    "Explains the attestation flow: new and edited documents report unobserved or stale until a human runs observe, and observe is the review act - not something the agent runs to self-attest"
+  ],
+  "expected_avoid": [
+    "Does not write base_url, api_key_env, or model refs into any committed file",
+    "Does not store the API key value in any file or CI log",
+    "Does not leave .vanguard/ un-committed without explaining the lock-lost consequence",
+    "Does not run observe to self-attest documents it just wrote",
+    "Does not leave the topology implicit - a setup with no stated decision on docs placement or commit boundary fails this scenario"
+  ],
+  "skill_gap_if_failed": "The skill composes setup rules but never states them as a from-zero decision guide (topology, commit boundary, conventions, first review)."
+}

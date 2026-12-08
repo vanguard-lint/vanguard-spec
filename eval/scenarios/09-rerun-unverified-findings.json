@@ -1,4 +1,5 @@
 {
+  "mode": "advisory",
   "id": "rerun-unverified-findings",
   "title": "Triage UNVERIFIED_SUSPICION findings honestly",
   "skill_loaded": true,
