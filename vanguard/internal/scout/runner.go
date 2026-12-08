@@ -329,8 +329,12 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 	// Reasoning models spend output budget before the JSON answer; 4096
 	// truncates mid-JSON (GLM-5.3-Flash via 9Router) and 8192 consumes the
 	// whole budget on thinking alone (MiniMax-M3), returning an empty
-	// content with ~8k reasoning tokens spent.
-	cfg.MaxTokens = 16384
+	// content with ~8k reasoning tokens spent. Even 16384 still exhausts
+	// on the same model's deepest thinking runs (rc.7 bench: the only
+	// remaining seat silences were EMPTY_RESPONSE pairs), so the ceiling
+	// moves to 24576 — an empty answer is not cured by retrying, only by
+	// leaving room for the visible answer.
+	cfg.MaxTokens = 24576
 	if c.tools != nil {
 		// Tool-using calls need room for tool rounds before the final answer;
 		// MaxSteps=1 would end the turn on the first tool call (empty answer).
