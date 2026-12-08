@@ -28,7 +28,8 @@ warnings (additional-root warnings carry the root-prefixed path).
 - `DiscoverAll(roots []RootSpec, formats)` — multi-root discovery (0.4.2):
   the primary root first, additional roots in declared order, id uniqueness
   enforced across all roots combined (a cross-root duplicate id is fatal
-  naming both repository-relative paths) [docmodel.go:DiscoverAll].
+  naming both display paths — repository-relative for additional-root
+  documents) [docmodel.go:DiscoverAll].
 - `RootSpec{Dir, Globs, RepoRel}` — one discovery root; `RepoRel` is the
   root's repository-relative path, empty for the primary root
   [docmodel.go:RootSpec].
@@ -55,7 +56,7 @@ warnings (additional-root warnings carry the root-prefixed path).
 - `id` is required and must match `[a-z0-9][a-z0-9._-]*` (max 128, ASCII);
   duplicate ids across files are fatal, recording both paths; with multiple
   roots (0.4.2) the uniqueness holds across all roots combined, recorded
-  with repository-relative paths
+  with display paths (repository-relative for additional-root documents)
   [docmodel.go:parseDocument, docmodel.go:DiscoverAll].
 - Watch globs canonicalize at discovery into `PathGlobs`; an unexpandable
   watch glob is fatal [docmodel.go:parseDocument].
@@ -70,7 +71,9 @@ warnings (additional-root warnings carry the root-prefixed path).
   duplicate top-level keys and anchors anywhere in the file stay fatal
   [docmodel.go:parseTopLevelFields].
 - DSL engine fields come only from the leading comment block; fields later in
-  the file are invisible [docmodel.go:parseDSLBlock].
+  the file are invisible, and a `watches:` key in the DSL block is fatal —
+  the comment DSL has no watch grammar, so swallowing it would silently
+  unwatch the document [docmodel.go:parseDSLBlock].
 - BOM tolerated and stripped; symlinks never followed; unknown formats
   skipped with warnings [docmodel.go:Discover].
 
