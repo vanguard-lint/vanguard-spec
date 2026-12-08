@@ -91,8 +91,9 @@ the design canon stays authoritative.
   every additional-root document excluded from every watch scope.
 - `internal/scout` — the council reviewer behind `vanguard scout`: seat
   staffing over OpenAI-compatible providers, mechanical lint gates, the
-  comprehension gate (the seat runs alone first; a judge-confirmed MAJOR
-  blocker stops the run before the council spends tokens, exit 3),
+  comprehension gate (the seat runs alone first; a judge-confirmed
+  blocked claim stops the run before the council spends tokens, exit 3,
+  while findings — MAJOR included — never stop it),
   chairman clustering with judge verdicts, and the text/json report with
   the design exit codes 0/3/4. Specified by [scout](design/scout.md),
   not by a package contract.
