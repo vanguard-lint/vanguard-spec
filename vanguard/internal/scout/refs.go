@@ -42,7 +42,14 @@ func ReferenceCheck(artifact string, workspaceRoot string, artifactDir string, t
 	}
 	lines := strings.Split(artifact, "\n")
 	seen := map[string]bool{}
+	// Fenced code blocks are quoted material, not live references: a shell
+	// example containing `go.mod` or `config.yaml` must not become a
+	// PHANTOM_REF. The lint stage already excludes fences; stay consistent.
+	fenced := fencedLines(lines)
 	for i, line := range lines {
+		if fenced[i] {
+			continue
+		}
 		for _, m := range backtickPath.FindAllStringSubmatch(line, -1) {
 			val := m[1]
 			if !looksLikePath(val) {
