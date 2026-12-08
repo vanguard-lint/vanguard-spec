@@ -3,9 +3,9 @@ name: go
 on:
   push:
     branches: [main]
-    paths: ["vanguard/**", ".github/workflows/go.yml"]
+    paths: ["vanguard/**", ".vanguard/**", ".github/workflows/go.yml"]
   pull_request:
-    paths: ["vanguard/**", ".github/workflows/go.yml"]
+    paths: ["vanguard/**", ".vanguard/**", ".github/workflows/go.yml"]
 
 defaults:
   run:
@@ -21,10 +21,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The freshness check attributes staleness to introducing commits,
+          # so it needs the full history, not a depth-1 clone.
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: vanguard/go.mod
           cache-dependency-path: vanguard/go.sum
+      - name: Doc freshness (vanguard check)
+        run: go run ./cmd/vanguard check
       - name: Build
         run: go build ./...
       - name: Test
