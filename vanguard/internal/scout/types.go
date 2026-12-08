@@ -186,6 +186,12 @@ type RunReport struct {
 	// ExecutionFailed marks provider-level failure (no seat responded):
 	// exit 4, never a silent "clean".
 	ExecutionFailed bool `json:"execution_failed,omitempty"`
+	// Degraded marks a partial council: provider failures (rate limits,
+	// dead streams) silenced some seat instances while at least one
+	// responded. Findings stand and exit codes are unchanged, but the
+	// report names the silence — a review by a fraction of the council
+	// must never read as a clean full-council verdict.
+	Degraded bool `json:"degraded,omitempty"`
 }
 
 // UsageEntry is per-tag (seat / judge) model call accounting.
