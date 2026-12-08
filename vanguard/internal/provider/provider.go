@@ -583,7 +583,11 @@ func (g *GitProvider) anchorReachable(anchor string) (bool, error) {
 		seen[h] = true
 		commit, err := g.repo.CommitObject(h)
 		if err != nil {
-			return false, nil // history truncated (shallow): not reachable
+			// The commit object failed to load — shallow truncation,
+			// corruption, or a missing object; the message must not
+			// claim which one. Reachability cannot be proven, so the
+			// anchor is treated as not reachable.
+			return false, nil
 		}
 		for _, p := range commit.ParentHashes {
 			if p.String() == anchor {

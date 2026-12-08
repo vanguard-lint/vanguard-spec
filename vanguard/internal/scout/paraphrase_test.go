@@ -10,18 +10,46 @@ import (
 // report even when the seat raised no findings (design §Council).
 func TestParaphraseParsedForComprehensionOnly(t *testing.T) {
 	answer := `{"paraphrase":"The document asks to rotate keys; it assumes CI access.","findings":[]}`
-	findings, _, paraphrase, err := parseFindings(answer, "comprehension", 5)
+	findings, _, claim, err := parseFindings(answer, "comprehension", 5)
 	if err != nil {
 		t.Fatalf("parseFindings: %v", err)
 	}
 	if len(findings) != 0 {
 		t.Fatalf("no findings expected, got %+v", findings)
 	}
-	if !strings.Contains(paraphrase, "rotate keys") {
-		t.Fatalf("paraphrase lost: %q", paraphrase)
+	if claim == nil || !strings.Contains(claim.Paraphrase, "rotate keys") {
+		t.Fatalf("paraphrase lost: %+v", claim)
 	}
-	if _, _, p, err := parseFindings(answer, "clarity", 5); err != nil || p != "" {
-		t.Fatalf("non-comprehension seat must not carry a paraphrase, got %q err=%v", p, err)
+	if claim.Blocked {
+		t.Fatal("a plain paraphrase must not claim blocked")
+	}
+	if _, _, p, err := parseFindings(answer, "clarity", 5); err != nil || p != nil {
+		t.Fatalf("non-comprehension seat must not carry a claim, got %+v err=%v", p, err)
+	}
+}
+
+// The blocked claim is a comprehension-seat deliverable: parsed with the
+// reason, defaulting to false when the field is absent.
+func TestBlockedClaimParsed(t *testing.T) {
+	answer := `{"paraphrase":"The artifact asks to follow the attached checklist, which is absent.","blocked":true,"blocked_reason":"the referenced checklist is not part of the envelope","findings":[]}`
+	_, _, claim, err := parseFindings(answer, "comprehension", 5)
+	if err != nil {
+		t.Fatalf("parseFindings: %v", err)
+	}
+	if claim == nil || !claim.Blocked {
+		t.Fatalf("blocked claim lost: %+v", claim)
+	}
+	if !strings.Contains(claim.Reason, "checklist") {
+		t.Fatalf("blocked_reason lost: %q", claim.Reason)
+	}
+	// Absent field defaults to false — a model that ignores the new
+	// fields can only ever hand off to the council.
+	_, _, plain, err := parseFindings(`{"paraphrase":"ok","findings":[]}`, "comprehension", 5)
+	if err != nil {
+		t.Fatalf("parseFindings: %v", err)
+	}
+	if plain.Blocked {
+		t.Fatal("absent blocked field must default to false")
 	}
 }
 
