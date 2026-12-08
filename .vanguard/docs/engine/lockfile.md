@@ -28,7 +28,7 @@ other.
   [lockfile.go:Entry].
 - `Load(path) (*Lock, []byte, error)` — parse plus the exact on-disk bytes
   for the compare-and-swap [lockfile.go:Load].
-- `Lock{Version, Docs}` — the parsed lock: schema version and the id â†’
+- `Lock{Version, Docs}` — the parsed lock: schema version and the id →
   `Entry` map [lockfile.go:Lock].
 - `Parse(raw) (*Lock, error)` — decode lock bytes; unknown version fails
   closed, and trailing data after the lock object is corruption (a second
@@ -38,8 +38,9 @@ other.
 - `Save(path, lock, captured) error` — CAS write: captured nil requires the
   file absent; otherwise on-disk bytes must equal captured; writers serialize
   through an exclusive `.cas` token (stolen after 10s, so a crashed writer
-  never wedges the store); temp file + rename [lockfile.go:Save,
-  lockfile.go:acquireCAS].
+  never wedges the store) and re-check token ownership immediately before the
+  rename; temp file + rename [lockfile.go:Save, lockfile.go:acquireCAS,
+  lockfile.go:fencedWrite].
 
 ## Invariants
 
@@ -57,6 +58,11 @@ other.
   [loser_test.go:TestCASLoserLeavesWinnerBytes].
 - A CAS conflict aborts with "lock changed during observe - re-run"; writes
   are atomic via temp file + rename [lockfile.go:Save, lockfile.go:atomicWrite].
+- A writer whose token was stolen mid-run aborts at the fence: ownership is
+  re-checked immediately before the rename, so a slow writer past the steal
+  window fails loud with a re-run hint instead of trampling the new owner's
+  result — the fence narrows the race to microseconds, not an OS guarantee
+  [lockfile.go:fencedWrite].
 
 ## Side effects
 
@@ -68,5 +74,6 @@ os.Rename with a bounded sharing-violation retry
 
 Canonical form byte-stability, round trips, empty-lock scaffold bytes,
 unknown-field preservation, corrupt-lock failures including trailing data
-after the lock object, CAS pass/abort with no temp leftovers, and the
-snapshot shape [lockfile_test.go].
+after the lock object, CAS pass/abort with no temp leftovers, the
+stolen-token fence abort, and the snapshot shape [lockfile_test.go,
+fixes_test.go].
