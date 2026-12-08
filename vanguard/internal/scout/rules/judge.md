@@ -22,4 +22,10 @@ Decision rules:
   when the artifact text supports it and every quote matches; do not REJECT
   it because outside knowledge suggests what the author meant. The next
   naive reader misreads the same way.
+- Unbacked-claim claims stand on the absence they report: CONFIRM when the
+  claim is quoted exactly and the artifact contains no source, measurement,
+  or evidence for it anywhere — the quote naming the section where the
+  evidence belongs is a valid quote for this kind. REJECT when the artifact
+  does source or qualify the claim somewhere (as an estimate, assumption,
+  or goal).
 - When quotes disagree with each other, REJECT and name the mismatch.

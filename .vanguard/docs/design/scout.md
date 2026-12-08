@@ -141,8 +141,9 @@ is spent:
 3. **Secret redaction** — a regex sweep masks known secret shapes in the
    copy sent to providers; every redaction is noted in the report.
 4. **Mechanical findings** — encoding (invalid UTF-8, BOM, replacement
-   chars, zero-width characters) and mojibake become E3 findings attached to
-   the report; they never block.
+   chars, zero-width characters), mojibake, and markdown structure (an
+   unclosed code fence, a table row whose cell count differs from its
+   header) become E3 findings attached to the report; they never block.
 5. **Reference check** — a code sweep extracts backticked paths and tool
    names and verifies them; unresolved paths become mechanical PHANTOM_REF
    findings.
@@ -184,6 +185,13 @@ to seats as context — never as blocking failures:
   characters. The fix belongs in the source bytes, not a re-save; rule names
   are `utf8_double_encoded_*`. Lines inside code fences are quoted examples,
   not the artifact's own voice, and are skipped.
+- **Markdown structure** — a ``` fence opened and never closed (the fence
+  rule is the same toggle the fence skip uses, so the two cannot
+  disagree), and a table row whose cell count differs from its table's
+  header row (pipes inside inline code spans and escaped `\|` do not
+  separate cells). The unclosed-fence hit reports the opening line; the
+  broken-table hit reports the offending row and names the header line.
+  Rule names are `markdown_unclosed_fence` and `markdown_broken_table`.
 
 ### Secret redaction (transport hygiene)
 
@@ -427,9 +435,9 @@ traced.
 
 Implemented in `vanguard/internal/scout` and `vanguard/cmd/vanguard/scout.go`:
 
-- Secret redaction, mechanical findings (encoding, mojibake), reference
-  check, eight-seat council with judge and code chairman, JSON/text reports
-  with exit codes 0/3/4.
+- Secret redaction, mechanical findings (encoding, mojibake, markdown
+  structure), reference check, eight-seat council with judge and code
+  chairman, JSON/text reports with exit codes 0/3/4.
 - Embedded rule checklists (internal/scout/rules) with store overrides.
 - Two-layer config: user wiring at the user home directory, store policy at
   `.vanguard/scout.yaml`, `scout config migrate` for the one-time split.
