@@ -513,7 +513,23 @@ func (e *Engine) checkRange(sel Selection) (*Result, error) {
 		}
 		changed, commits, err := prov.Attribution(sel.From, sel.To, doc.PathGlobs)
 		if err != nil {
-			return nil, err
+			// One target's unreadable history must not kill the whole
+			// range run: in a multi-target store every document asks its
+			// own provider, and a range bounded inside one target's
+			// history is unreadable for the others. Fail closed on the
+			// document — a range-query violation naming the cause — and
+			// keep attributing the rest (bug sweep: the error returned and
+			// one out-of-range target turned every `check --range` red).
+			env.Documents = append(env.Documents, Document{
+				Doc:    doc.ID,
+				Target: doc.Target,
+				Violations: []Violation{{
+					Rule:    "range-query",
+					File:    doc.Target,
+					Message: fmtHint("the range history could not be read: %v", err),
+				}},
+			})
+			continue
 		}
 		if len(changed) == 0 && len(commits) == 0 {
 			continue
