@@ -127,6 +127,58 @@ vanguard scout config migrate                               # one-time wiring sp
   (default `**/*.md`). Globs use a closed syntax - no nested braces, no
   fused `**`, no `../` escapes.
 
+### Lifecycle: check, observe, and the lock
+
+Scout judges quality. Two more commands manage document state over time,
+and they never call a model. Setup above creates the lock; these two keep
+it true.
+
+- **`vanguard check [doc-id]`** - read-only, two phases: structure
+  verification, then freshness. It mutates nothing. Store-level advisories
+  are reported but never set the exit bit, so CI can gate on the exit code
+  alone.
+- **`vanguard observe DOC-ID`** - attest a document. This is the ONLY
+  command that mutates `vanguard.lock`: it records that the document was
+  reviewed and is accurate as of the commit HEAD points to.
+
+The loop that gives the lock its meaning:
+
+1. Code changes are committed.
+2. `vanguard check` names the documents that went stale and the commits
+   that made them stale.
+3. A human reviews the flagged document against the current code. Scout
+   findings are an input to that review, not a substitute for it.
+4. The document is updated if needed, and committed.
+5. `vanguard observe DOC-ID` re-attests at the new commit.
+6. The lock is committed, so the attestation becomes reviewable history.
+
+The engine enforces the discipline - do not work around it:
+
+- observe refuses a dirty worktree: never anchor against uncommitted
+  churn. Stand on the commit you reviewed, then attest.
+- A detached HEAD is accepted but noted; re-attest on the intended branch.
+- Editing a document never clears staleness. Only observe does.
+- Commit the lock immediately after observing. An un-committed lock is
+  invisible to CI and vanishes in a fresh clone, where every document
+  reports stale - a lost lock must fail loud, never silently fresh.
+
+Flags worth knowing (verify with `--help`; never invent):
+
+- `vanguard check --path DIR --format json` - reverse lookup BEFORE
+  editing: which documents' watch globs claim this path, and are they
+  stale? Ask this before touching a module, not after.
+- `vanguard check --strict` - elevate unwatched and unobserved gaps to
+  exit bit 8.
+- `vanguard observe --all` - one-shot bootstrap hatch that attests only
+  documents currently unobserved; use once after init, not as a habit.
+- `vanguard observe --prune` - drop lock entries whose id no longer
+  exists.
+
+Agent etiquette: run `check` freely and report exactly what it says.
+`observe` attests that a human review happened - never fabricate it, and
+never edit `vanguard.lock` by hand. If the user asks for an observe,
+confirm the review actually happened first.
+
 ## Running a review
 
 `scout` takes exactly one file per invocation:
@@ -308,5 +360,6 @@ vanguard init                                    # scaffold .vanguard/
 vanguard scout FILE -o report.json               # review one file, save JSON
 vanguard scout config provider add|list|remove   # LLM wiring (keys stay in env)
 vanguard scout config model set|add|clear ...    # assign / staff seats and judge
-vanguard check --format json                     # freshness (no LLM, separate subsystem)
+vanguard check [doc-id] --format json            # freshness two-phase (no LLM)
+vanguard observe DOC-ID                          # attest: only lock-mutating command
 ```
