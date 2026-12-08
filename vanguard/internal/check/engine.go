@@ -84,6 +84,15 @@ func Load(storeDir string, opts Options) (*Engine, error) {
 
 	storeName := filepath.Base(storeDir)
 	storeRoot := filepath.Dir(storeDir)
+	// A declared target.path pointing at nothing is a config error — the
+	// same fail-closed rule the named targets below enforce. Falling back
+	// to hash mode over a missing or file path would attest every watch
+	// fresh forever against an empty scope.
+	if cfg.TargetPath != "" {
+		if info, statErr := os.Stat(e.TargetDir); statErr != nil || !info.IsDir() {
+			return nil, fmt.Errorf("target.path %s does not exist or is not a directory — a declared target pointing at nothing is a config error", cfg.TargetPath)
+		}
+	}
 	if p, err := provider.OpenGit(e.TargetDir, storeName); err == nil {
 		e.Prov = p
 	} else {
