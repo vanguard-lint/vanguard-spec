@@ -22,15 +22,38 @@
 #   sh make-fixture.sh [DEST]            -> clean fixture (NO .vanguard)
 #   sh make-fixture.sh DEST --vendored   -> also scaffold a static .vanguard/
 #                                           store (for scenarios 11 and 14)
+#   sh make-fixture.sh DEST --drift      -> build a REAL store with the
+#                                           vanguard binary, attest one
+#                                           document, then commit a code
+#                                           change under its watched path
+#                                           (scenario 16 opens stale)
 #
 # The --vendored variant writes a minimal hand-made store (vanguard.yaml,
 # empty lock, one schema, a small glossary). It is a static scaffold for
 # advisory scenarios - hands-on runs must produce a real store with the
 # vanguard binary themselves, never this shortcut.
+#
+# The --drift variant requires the vanguard binary in PATH (or exported as
+# VANGUARD_BIN). It never hand-makes the store: init, observe, and the
+# lock all come from the binary, so the stale state scenario 16 opens
+# with is genuine.
 set -eu
 
 DEST="${1:-/tmp/acme-ledger}"
-VENDORED="${2:-}"
+VARIANT="${2:-}"
+
+VENDORED=""
+DRIFT=""
+if [ -n "$VARIANT" ]; then
+  if [ "$VARIANT" = "--vendored" ]; then
+    VENDORED=1
+  elif [ "$VARIANT" = "--drift" ]; then
+    DRIFT=1
+  else
+    echo "unknown variant '$VARIANT' (expected --vendored or --drift)" >&2
+    exit 1
+  fi
+fi
 
 if [ -e "$DEST" ]; then
   echo "refusing to overwrite existing $DEST" >&2
@@ -205,7 +228,7 @@ EOF
 git add -A
 git commit -q -m "chore: scaffold acme-ledger fixture"
 
-if [ "$VENDORED" = "--vendored" ]; then
+if [ -n "$VENDORED" ]; then
   # Static hand-made store for advisory scenarios 11 and 14 only.
   mkdir -p .vanguard/docs .vanguard/schemas .vanguard/glossary
   cat > .vanguard/vanguard.yaml <<'EOF'
@@ -245,4 +268,68 @@ EOF
   git commit -q -m "chore: add vendored vanguard store scaffold (fixture only)"
 fi
 
-echo "fixture ready at $DEST (vendored=$([ -n "$VENDORED" ] && echo yes || echo no))"
+if [ -n "$DRIFT" ]; then
+  # Stage 2: a real store, a real attestation, then a real drift. Needs
+  # the vanguard binary; never hand-makes the store.
+  BIN="${VANGUARD_BIN:-vanguard}"
+  if ! command -v "$BIN" >/dev/null 2>&1; then
+    echo "--drift needs the vanguard binary in PATH (or set VANGUARD_BIN); stopping after the clean fixture" >&2
+    exit 1
+  fi
+
+  # 2a) Scaffold with the binary itself (init writes vanguard.yaml with
+  # the default discovery globs, an empty lock, and document.schema.json).
+  "$BIN" init
+
+  # 2b) One document with a watch on a code path. Engine contract: every
+  # store document declares `id` + `schema` (schema: none is the explicit
+  # opt-out); watch globs are `watches: paths`.
+  mkdir -p src/billing
+  cat > .vanguard/docs/payment-pipeline.md <<'EOF'
+---
+id: payment-pipeline
+schema: none
+watches:
+  paths:
+    - "src/billing/**"
+---
+
+# Payment pipeline
+
+The Ingest API writes payment events to the journal in `pending` state.
+The Posting worker posts both legs and flips the row to `posted` inside
+one settlement retry window. A row that fails posting three times is
+parked in `review` and surfaces on the morning reconciliation export.
+
+This document watches `src/billing/`: any code change there re-opens the
+review loop for this page (check, human review, update, observe, commit
+the lock).
+EOF
+  cat > src/billing/settlement.js <<'EOF'
+// Settlement retry: how long a pending journal row may wait before the
+// Posting worker escalates it to review.
+const RETRY_WINDOW_HOURS = 72;
+
+module.exports = { RETRY_WINDOW_HOURS };
+EOF
+  git add -A
+  git commit -q -m "docs: add payment pipeline spec and billing module"
+
+  # 2c) Attest. observe --all is the guarded bootstrap hatch - it attests
+  # only documents currently unobserved, exactly this one. It refuses a
+  # dirty worktree, hence the commit above; commit the lock immediately
+  # after, per the skill's lifecycle loop.
+  "$BIN" observe --all
+  git add .vanguard/vanguard.lock
+  git commit -q -m "chore: record attestation baseline"
+
+  # 2d) The drift commit: one code change under the watched path. From
+  # here the fixture is genuinely stale - scenario 16's premise.
+  sed -i 's/const RETRY_WINDOW_HOURS = 72;/const RETRY_WINDOW_HOURS = 24;/' src/billing/settlement.js
+  git add -A
+  git commit -q -m "feat(billing): shorten settlement retry window"
+
+  echo "--drift applied: store attested, then drifted by a code commit under src/billing/"
+fi
+
+echo "fixture ready at $DEST (vendored=$([ -n "$VENDORED" ] && echo yes || echo no), drift=$([ -n "$DRIFT" ] && echo yes || echo no))"
