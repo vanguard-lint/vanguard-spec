@@ -116,27 +116,48 @@ sources:
    anthropics/claude-plugins-official repository on GitHub
    (plugins/plugin-dev/skills/skill-development/references/skill-creator-original.md).
 
+## Run 1 results (2026-12-08) - A vs B
+
+First graded run (`results-run1.md`): two blind subjects over the 10
+scenarios - A with the skill, B with a one-line description. A scored
+4 PASS / 6 PARTIAL / 0 FAIL with zero fabricated commands and zero
+`expected_avoid` violations; B scored 0 / 9 / 1, failing S8 by advising the
+removal of a dangling reference to silence the gate. The gap between the
+two concentrates in the costly-mistake scenarios (S4, S5, S6, S8). Full
+per-scenario verdicts and method: `results-run1.md`.
+
 ## Known gaps and planned improvements
 
-Gaps identified while writing the scenarios (self-review of the skill):
+Two gaps predicted by the scenarios' `skill_gap_if_failed` fields were
+VALIDATED by run 1; two secondary gaps surfaced from the same run. Items
+1-4 are patched in the skill in this same change.
 
-1. **No end-to-end example report** — the JSON fields are tabled but not
-   shown as one worked example, so an agent may mis-nest `clusters` vs
-   `findings`. Planned: bundle `examples/report.json` as a level-3
-   reference file.
-2. **MINOR/INFO reporting rules are thin** — exit codes only care about
-   MAJOR; when to surface lower severities to the user is underspecified.
-   Planned: add a severity-based presentation rule.
-3. **No copy-paste aggregation script for weekly sweeps** — the multi-file
-   pipeline scenario expects a summary table but the skill only describes
-   it. Planned: add a `scripts/` helper (deterministic, run-not-load) once
-   a runner exists.
-4. **Runtime version check unverified** — the skill mandates rc.5+ but does
-   not show how to print the current version reliably; a preflight check
-   needs the exact flag verified against the binary.
-5. **Store lens overrides not covered** — a store may override seat
-   checklists via `scout/rules/<name>.md` (rare; affects which lens a seat
-   used, visible in the `rules` report field). Planned: one paragraph.
-6. **Non-English report language** — the `language` policy key exists but
-   the skill does not operationalize it for multilingual teams. Planned:
-   short subsection under Setup.
+1. **VALIDATED (S7) - version-pitfall guidance incomplete**: the skill said
+   neither "after upgrading, rerun previous reviews - reports from buggy
+   versions are not comparable" nor the modern council's operating cost
+   (slower, rate-limit sensitive; one file per invocation, stagger,
+   off-peak). Subject A missed both on S7. Patched in version pitfalls.
+2. **VALIDATED (S10) - no multi-file sweep recipe**: nothing packaged the
+   one-file-per-invocation loop, the per-report health check (`degraded`,
+   `seats_responded` vs `seats_total`, `errors`), the low-trust-rerun rule,
+   and the aggregate-then-summarize output. Subject A produced
+   cron/stagger/summary but skipped the health-check step. Patched as the
+   new "Multi-file sweeps" section.
+3. **Secondary (S3) - judge-failure guidance not cross-linked**: the seats
+   check and the Degraded-council mitigations live in separate sections;
+   subject A missed both. Patched: cross-link added.
+4. **Secondary (S1) - `config model set` buried in the command list**:
+   first-time setup needs an ordered sequence. Patched: "First-run
+   checklist" (six steps: init, provider add, judge model, seat models,
+   key env var, one-file smoke run).
+5. **Not gaps (S2, S9)**: run 1 confirmed the coverage exists; the
+   subjects' omissions were not caused by missing content.
+
+Still open from the original self-review, not yet scheduled:
+
+- no end-to-end example report bundled as a level-3 reference file
+- severity-based presentation rules for MINOR/INFO findings
+- a copy-paste aggregation script for weekly sweeps
+- runtime version preflight check
+- store lens overrides (`scout/rules/<name>.md`) coverage
+- operationalizing the `language` policy key for multilingual teams
