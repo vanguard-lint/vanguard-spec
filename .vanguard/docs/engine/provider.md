@@ -85,6 +85,9 @@ the HEAD blob — the git CLI is never consulted.
   clone that lacks the blob is the loud case — the file reports dirty and a
   warning carries the hint, never silence
   [provider.go:GitProvider.Dirty, provider.go:worktreeMatchesHead].
+- FileStatus reads the same comparison: a worktree-deleted committed file is
+  churn (never clean, never an IO failure) — the ENOENT of a deleted file is
+  a status, not a fatal [provider.go:worktreeMatchesHead].
 - The store directory is filtered out of the enumerated and repository-wide
   hash strategies, the walk, dirty detection, and attribution; with
   `doc_roots` (0.4.2) every discovered document path is filtered the same
