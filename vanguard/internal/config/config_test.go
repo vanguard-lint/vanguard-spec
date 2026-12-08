@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A second YAML document after "---" must be fatal: a single Decode call
 // silently ignored it, so config the reviewer approved was never applied.
@@ -105,6 +108,36 @@ func TestDiscoveryCannotEscapeDocs(t *testing.T) {
 		if _, err := Decode([]byte("version: 1\ndiscovery:\n  include: [\"" + g + "\"]\n")); err == nil {
 			t.Fatalf("discovery glob %q must be rejected", g)
 		}
+	}
+}
+
+// The escape guard must see through brace expansion: {..,docs}/** expands
+// to ["../**", "docs/**"], and the raw glob never contains a literal "../"
+// (bug sweep: the lexical check ran on the raw string and the expanded
+// result was discarded, so the brace form slipped an out-of-docs pattern
+// into discovery).
+func TestDiscoveryCannotEscapeViaBraceExpansion(t *testing.T) {
+	cases := []string{
+		"{..,docs}/**",
+		"{docs,../secrets}/**/*.md",
+		"specs/{a,..}/*.md",
+	}
+	for _, g := range cases {
+		err := validateDiscoveryGlob(g)
+		if err == nil {
+			t.Fatalf("discovery glob %q must be rejected", g)
+		}
+		if !strings.Contains(err.Error(), "must not escape") {
+			t.Fatalf("rejection of %q must name the escape, got: %v", g, err)
+		}
+	}
+	// The benign half of the same syntax keeps working.
+	cfg, err := Decode([]byte("version: 1\ndiscovery:\n  include: [\"{docs,guides}/**/*.md\"]\n"))
+	if err != nil {
+		t.Fatalf("benign brace glob rejected: %v", err)
+	}
+	if len(cfg.Discovery) != 1 || cfg.Discovery[0] != "{docs,guides}/**/*.md" {
+		t.Fatalf("discovery = %v", cfg.Discovery)
 	}
 }
 

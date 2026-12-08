@@ -223,7 +223,9 @@ func Decode(data []byte) (*Config, error) {
 }
 
 // validateDiscoveryGlob keeps discovery inside docs/: ../ escapes are
-// rejected, and the glob must compile under the closed syntax.
+// rejected — including after brace expansion, since {..,docs}/** expands
+// to ["../**", "docs/**"] and a raw-glob check never sees the ".." — and
+// the glob must compile under the closed syntax.
 func validateDiscoveryGlob(g string) error {
 	if g == "" {
 		return fmt.Errorf("discovery glob must not be empty")
@@ -231,9 +233,16 @@ func validateDiscoveryGlob(g string) error {
 	if g == ".." || len(g) >= 3 && (g[:3] == "../" || contains(g, "/../")) {
 		return fmt.Errorf("discovery glob %q must not escape docs/", g)
 	}
-	_, err := pathmatch.Expand(g)
+	expanded, err := pathmatch.Expand(g)
 	if err != nil {
 		return fmt.Errorf("discovery glob: %w", err)
+	}
+	for _, e := range expanded {
+		for _, seg := range strings.Split(e, "/") {
+			if seg == ".." {
+				return fmt.Errorf("discovery glob %q expands to %q which must not escape docs/", g, e)
+			}
+		}
 	}
 	return nil
 }
