@@ -80,6 +80,11 @@ against its own target's provider [engine.go:Load, check.go:ProvFor].
   lock; history is attribution only, and attribution is reported on the
   fresh net-state too (A->B->A is fresh with the introducing commits
   named) [check.go:gitPathsAxis].
+- A git query failure inside the paths axis (HEAD or scope-hash read) never
+  masquerades as a watch trigger: it reports stale with a `paths-query`
+  violation and its own recovery hint, and the commit-hunt advice is
+  suppressed — the same contract the dirty-query error enforces
+  [check.go:gitPathsAxis].
 - Anchor attribution follows three paths — reachable, recovered within the
   bound (default 1000), orphaned [check.go:gitPathsAxis].
 - Gap categories (unobserved, unwatched) set no bit by default; `--strict`
