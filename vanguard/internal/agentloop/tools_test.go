@@ -306,3 +306,37 @@ func TestClassifyGateway503Wrapped429ExtractsResetAfter(t *testing.T) {
 		t.Fatalf("expected EvaluateRetry to wait >= 35s cooldown, got ok=%v delay=%v", ok, delay)
 	}
 }
+
+// Calls over the dispatch cap must receive an isError result: providers
+// require every tool_call_id to get a matching result message, so a silent
+// drop made the next model request a guaranteed 400.
+func TestToolExecutorCapAnswersOverflowCalls(t *testing.T) {
+	reg := NewToolRegistry()
+	reg.MustRegister(&stubTool{name: "ok", fn: func(context.Context, json.RawMessage) (string, error) {
+		return "done", nil
+	}})
+	e := &ToolExecutor{Registry: reg, Timeout: time.Second, MaxCallsPerStep: 2}
+
+	var calls []ToolCall
+	for i := 0; i < 4; i++ {
+		calls = append(calls, ToolCall{ID: fmt.Sprintf("c%d", i), Name: "ok", Arguments: "{}"})
+	}
+	results, records := e.Execute(context.Background(), 1, 1, calls)
+
+	if len(results) != len(calls) {
+		t.Fatalf("results = %d, want one per input call (%d)", len(results), len(calls))
+	}
+	if len(records) != len(calls) {
+		t.Fatalf("trace records = %d, want %d", len(records), len(calls))
+	}
+	for _, res := range results[:2] {
+		if res.IsError {
+			t.Fatalf("executed call errored: %+v", res)
+		}
+	}
+	for _, res := range results[2:] {
+		if !res.IsError || !strings.Contains(res.Content, "dispatch cap") {
+			t.Fatalf("overflow call result = %+v, want a dispatch-cap error", res)
+		}
+	}
+}

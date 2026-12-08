@@ -194,12 +194,26 @@ func (e *ToolExecutor) Execute(ctx context.Context, turn, step int, calls []Tool
 	if maxCalls <= 0 {
 		maxCalls = 16
 	}
-	if len(calls) > maxCalls {
-		calls = calls[:maxCalls]
-	}
 	results := make([]ToolResult, 0, len(calls))
 	records := make([]ToolTraceRecord, 0, len(calls))
-	for _, call := range calls {
+	for i, call := range calls {
+		if i >= maxCalls {
+			// Over the dispatch cap: answer, never drop. Providers require
+			// every tool_call_id to get a matching result message; a silent
+			// drop made the next model request a guaranteed 400.
+			startedAt := time.Now()
+			res := ToolResult{
+				CallID:  call.ID,
+				Name:    call.Name,
+				Content: fmt.Sprintf("Error: dispatch cap reached (%d tool calls per step); this call was not executed", maxCalls),
+				IsError: true,
+			}
+			results = append(results, res)
+			if rec := e.trace(res, call, turn, step, startedAt); rec != nil {
+				records = append(records, *rec)
+			}
+			continue
+		}
 		res, rec := e.executeOne(ctx, turn, step, call)
 		results = append(results, res)
 		if rec != nil {
