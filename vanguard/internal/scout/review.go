@@ -111,6 +111,9 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	}
 
 	var all []Finding
+	// compClaim captures the first responded comprehension instance's
+	// top-level deliverables (paraphrase, blocked claim) — mu-guarded.
+	var compClaim *CompClaim
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
@@ -125,7 +128,7 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 			return
 		}
 		c := caller.withTools(reg)
-		found, warns, paraphrase, serr := runSeat(ctx, c, seat, ref, lenses[string(seat)], clean, lint, refs, lineCount)
+		found, warns, claim, serr := runSeat(ctx, c, seat, ref, lenses[string(seat)], clean, lint, refs, lineCount)
 		for _, w := range warns {
 			caller.recordError("%s", w)
 		}
@@ -138,9 +141,15 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 		all = append(all, found...)
 		// The comprehension paraphrase is a report deliverable, not a
 		// finding: one entry per responded comprehension instance,
-		// printed first in the text report (design §Council).
-		if seat == SeatComprehension && paraphrase != "" {
-			rep.Paraphrases = append(rep.Paraphrases, paraphrase)
+		// printed first in the text report (design §Council). The
+		// blocked claim rides along; the first claim wins.
+		if seat == SeatComprehension && claim != nil {
+			if claim.Paraphrase != "" {
+				rep.Paraphrases = append(rep.Paraphrases, claim.Paraphrase)
+			}
+			if compClaim == nil {
+				compClaim = claim
+			}
 		}
 		mu.Unlock()
 	}
@@ -158,34 +167,53 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	}
 
 	// Phase 1 — the comprehension gate (design §Run pipeline): the seat
-	// runs alone first. A judge-confirmed MAJOR blocker stops the run
-	// before seven more reviews spend tokens on a draft about to be
-	// restructured; anything less hands off to the full council.
+	// runs alone first. The gate acts on the seat's blocked claim, never
+	// on its findings: findings — MAJOR included — are exactly what the
+	// council is hired to report, so they never stop the run. A blocked
+	// claim says a required step's content lives outside the envelope;
+	// the claim needs quotable evidence (the lens mandates one
+	// missing-material finding), the judge verifies it, and one
+	// CONFIRMED claim stops the run before seven more reviews spend
+	// tokens on a draft about to be restructured. Anything else — no
+	// claim, a claim without evidence, a rejected claim — hands off to
+	// the full council (fail-closed: an unverified claim never stops
+	// seven seats).
 	runPhase(func(s SeatName) bool { return s == SeatComprehension })
 	compFindings := filterSeat(all, SeatComprehension)
-	if len(compFindings) > 0 {
+	if compClaim != nil && compClaim.Blocked {
 		gate := append(append([]Finding{}, mech...), compFindings...)
 		for i := range gate {
 			gate[i].ID = fmt.Sprintf("F%03d", i+1)
 		}
 		verifyQuotes(clean, gate)
-		gateClusters := clusterFindings(gate)
-		caller.closeVerdicts(ctx, clean, gateClusters, gate)
-		blocked := false
-		for _, cl := range gateClusters {
-			if cl.Verdict == VerdictConfirmed && cl.Severity == SeverityMajor &&
-				containsSeat(cl.Seats, string(SeatComprehension)) {
-				blocked = true
-				break
+		claimCluster, stop := gateBlocked(ctx, caller, clean, gate, compClaim)
+		if stop {
+			gateClusters := clusterFindings(gate)
+			gateClusters = append(gateClusters, claimCluster)
+			// The run is stopping: no judge spend on the remaining
+			// clusters — mechanical evidence confirms by construction,
+			// everything else stays an unverified suspicion with the
+			// stop reason on the record. The claim cluster already
+			// carries the judge's verdict.
+			for i := range gateClusters {
+				cl := &gateClusters[i]
+				if cl.Verdict != "" {
+					continue
+				}
+				if cl.Evidence.Rank() >= EvidenceMechanical.Rank() {
+					cl.Verdict = VerdictConfirmed
+					cl.ClosingRule = "mechanical evidence (code gate)"
+				} else {
+					cl.Verdict = VerdictUnverifiedSuspicion
+					cl.ClosingRule = "council skipped at the gate; not judged"
+				}
 			}
-		}
-		if blocked {
 			rep.SeatsResponded = responded
 			rep.Findings = gate
 			rep.Clusters = gateClusters
 			rep.OpenMajor = openMajorCount(gateClusters)
-			errs = append(errs, "council skipped: the comprehension seat confirmed a "+
-				"self-containment failure; fix it and re-run to review the rest")
+			errs = append(errs, "council skipped: the judge confirmed the comprehension "+
+				"seat's blocked claim; fix it and re-run to review the rest")
 			rep.Errors = errs
 			rep.Usage = usage
 			rep.UsageByTag = caller.usageTags()
@@ -252,6 +280,52 @@ func filterSeat(findings []Finding, seat SeatName) []Finding {
 		}
 	}
 	return out
+}
+
+// gateBlocked judges the comprehension seat's blocked claim (design §Run
+// pipeline). The claim needs quotable evidence among the gate findings —
+// the lens mandates one MAJOR missing-material finding whose quote names
+// the referenced-but-absent document; a claim without evidence fails
+// closed and hands off to the council. Returns the judged claim cluster
+// (attach it to the report) and whether the judge confirmed the stop.
+func gateBlocked(ctx context.Context, caller *modelCaller, artifact string, gate []Finding, claim *CompClaim) (Cluster, bool) {
+	byID := make(map[string]Finding, len(gate))
+	for _, f := range gate {
+		byID[f.ID] = f
+	}
+	var evidence *Finding
+	for i := range gate {
+		f := &gate[i]
+		if f.Seat != string(SeatComprehension) || f.Severity != SeverityMajor || f.Quote == "" {
+			continue
+		}
+		if f.Kind != KindMissingConstraint && f.Kind != KindPhantomRef {
+			continue
+		}
+		if f.Evidence.Rank() < EvidenceQuoted.Rank() {
+			continue
+		}
+		evidence = f
+		break
+	}
+	if evidence == nil {
+		return Cluster{}, false
+	}
+	cl := Cluster{
+		ID:        "GATE",
+		Kind:      evidence.Kind,
+		Severity:  SeverityMajor,
+		Evidence:  evidence.Evidence,
+		Span:      evidence.Span,
+		Members:   []string{evidence.ID},
+		Seats:     []string{string(SeatComprehension)},
+		Quote:     evidence.Quote,
+		Rationale: "blocked claim: " + claim.Reason,
+	}
+	verdict, rule := caller.judgeCluster(ctx, artifact, cl, byID)
+	cl.Verdict = Verdict(verdict)
+	cl.ClosingRule = rule
+	return cl, verdict == string(VerdictConfirmed)
 }
 
 // quoteSpan locates the first occurrence of quote in the artifact using the

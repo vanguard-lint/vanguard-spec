@@ -39,11 +39,25 @@ func gateSetup(t *testing.T, answer func(system, user, model string) string) (*R
 	return rep, calls
 }
 
-const gateBlocker = `{"paraphrase":"It asks to deploy a bundle; it assumes pipeline access exists.","findings":[
-	{"kind":"MISSING_CONSTRAINT","severity":"MAJOR","evidence":"quoted","from_line":2,"to_line":2,
+const gateMajorFinding = `{"kind":"MISSING_CONSTRAINT","severity":"MAJOR","evidence":"quoted",
+	 "span":{"from_line":2,"to_line":2},
 	 "quote":"The pipeline handles it automatically.",
 	 "rationale":"CMPR-02: the artifact assumes a pipeline exists and is reachable; nothing defines it.",
-	 "failure_scenario":"An operator without the assumed pipeline cannot execute step 1 and stops."}]}`
+	 "failure_scenario":"An operator without the assumed pipeline cannot execute step 1 and stops."}`
+
+// The blocked claim rides with the paraphrase; the lens mandates one MAJOR
+// missing-material finding as the claim's quotable evidence.
+const gateBlocker = `{"paraphrase":"It asks to deploy a bundle; it assumes pipeline access exists.","blocked":true,"blocked_reason":"the artifact directs every step at 'the pipeline', a system the envelope never provides; the steps cannot be retold concretely without it.","findings":[
+	` + gateMajorFinding + `]}`
+
+// The same MAJOR defect without the blocked claim: a finding, never a
+// blocker — the council must run and report it.
+const gateFindingOnly = `{"paraphrase":"It asks to deploy a bundle; it assumes pipeline access exists.","findings":[
+	` + gateMajorFinding + `]}`
+
+// A blocked claim without quotable evidence fails closed: no judge call,
+// the full council runs.
+const gateBlockedNoEvidence = `{"paraphrase":"It asks to do something with an attached checklist.","blocked":true,"blocked_reason":"the checklist is missing","findings":[]}`
 
 func seatAnswer(system string) string {
 	switch {
@@ -56,8 +70,8 @@ func seatAnswer(system string) string {
 	}
 }
 
-// A confirmed self-containment failure skips the remaining council: only
-// the comprehension seat and the gate judge run, the report still renders,
+// A confirmed blocked claim skips the remaining council: only the
+// comprehension seat and the gate judge run, the report still renders,
 // and the exit code is 3.
 func TestGateConfirmedStopsBeforeCouncil(t *testing.T) {
 	rep, calls := gateSetup(t, func(system, user, model string) string {
@@ -101,6 +115,57 @@ func TestGateRejectedHandsOffToCouncil(t *testing.T) {
 	// from the gate pass is superseded by the merged-cluster verdict).
 	if calls != 10 {
 		t.Fatalf("rejected gate must run the full council, got %d calls", calls)
+	}
+	if rep.OpenMajor != 0 || ExitCode(rep) != 0 {
+		t.Fatalf("open_major=%d exit=%d, want clean", rep.OpenMajor, ExitCode(rep))
+	}
+	if rep.SeatsResponded != 8 {
+		t.Fatalf("responded=%d, want 8", rep.SeatsResponded)
+	}
+}
+
+// The regression for the rc.4 gate bug: a MAJOR comprehension finding is a
+// finding, not a blocker. Even with a judge that would confirm it, the run
+// must pass the gate and let the full council report it — the stop decision
+// rides on the blocked claim alone.
+func TestGateFindingsNeverStopCouncil(t *testing.T) {
+	rep, calls := gateSetup(t, func(system, user, model string) string {
+		if strings.Contains(system, "COMPREHENSION") {
+			return gateFindingOnly
+		}
+		if strings.Contains(system, "JUDGE") {
+			return `{"verdict":"CONFIRMED","rationale":"the pipeline is indeed undefined"}`
+		}
+		return `{"findings":[]}`
+	})
+	// comprehension + seven seats + the comprehension MAJOR cluster judged
+	// in the final clustering. No gate-judge call: there is no blocked
+	// claim to verify.
+	if calls != 9 {
+		t.Fatalf("findings must never stop the gate, got %d calls", calls)
+	}
+	if rep.SeatsResponded != 8 {
+		t.Fatalf("responded=%d, want the full council", rep.SeatsResponded)
+	}
+	if ExitCode(rep) != 3 {
+		t.Fatalf("exit = %d, want 3 (the finding stays open for the author)", ExitCode(rep))
+	}
+}
+
+// A blocked claim without quotable evidence cannot be verified: fail closed
+// to the council, and never call the judge.
+func TestGateBlockedWithoutEvidenceHandsOff(t *testing.T) {
+	rep, calls := gateSetup(t, func(system, user, model string) string {
+		if strings.Contains(system, "COMPREHENSION") {
+			return gateBlockedNoEvidence
+		}
+		if strings.Contains(system, "JUDGE") {
+			t.Fatal("the judge must not be called for an unevidenced claim")
+		}
+		return `{"findings":[]}`
+	})
+	if calls != 8 {
+		t.Fatalf("unevidenced claim must hand off to the council, got %d calls", calls)
 	}
 	if rep.OpenMajor != 0 || ExitCode(rep) != 0 {
 		t.Fatalf("open_major=%d exit=%d, want clean", rep.OpenMajor, ExitCode(rep))

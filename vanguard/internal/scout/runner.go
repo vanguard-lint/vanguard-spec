@@ -224,46 +224,54 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 // runSeat invokes one seat instance (a seat role staffed by the given
 // model ref) and parses its findings JSON. Parse or schema failures are
 // recorded and the instance's vote is discarded (fail-closed). The
-// comprehension seat's paraphrase travels with the findings ("" elsewhere).
+// comprehension seat's top-level deliverables (paraphrase, blocked claim)
+// travel with the findings; other seats return a nil claim.
 func runSeat(ctx context.Context, caller *modelCaller, seat SeatName, ref ModelRef, lens, artifact string,
-	lint *LintResult, refs *RefReport, lineCount int) ([]Finding, []string, string, error) {
+	lint *LintResult, refs *RefReport, lineCount int) ([]Finding, []string, *CompClaim, error) {
 	system := seatPrompt(seat, caller.cfg.Language, lens)
 	user := seatUserPrompt(artifact, lint, refs)
 	answer, err := caller.ask(ctx, ref, system, user, string(seat))
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, nil, err
 	}
-	findings, warnings, paraphrase, err := parseFindings(answer, string(seat), lineCount)
+	findings, warnings, claim, err := parseFindings(answer, string(seat), lineCount)
 	if err != nil {
-		return nil, warnings, "", err
+		return nil, warnings, nil, err
 	}
-	return findings, warnings, paraphrase, nil
+	return findings, warnings, claim, nil
 }
 
 // parseFindings decodes and validates a seat answer. Individual invalid
 // findings are skipped and reported as warnings; a fully unparseable answer
 // is an error (the seat's vote is discarded upstream). The comprehension
-// seat's top-level paraphrase travels alongside the findings; other seats
-// return it empty.
-func parseFindings(answer, seat string, lineCount int) ([]Finding, []string, string, error) {
+// seat's top-level deliverables travel alongside the findings; other seats
+// return a nil claim.
+func parseFindings(answer, seat string, lineCount int) ([]Finding, []string, *CompClaim, error) {
 	raw, err := extractJSON(answer)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("seat %s: %w", seat, err)
+		return nil, nil, nil, fmt.Errorf("seat %s: %w", seat, err)
 	}
 	var parsed struct {
-		Findings   []Finding `json:"findings"`
-		Paraphrase string    `json:"paraphrase"`
+		Findings      []Finding `json:"findings"`
+		Paraphrase    string    `json:"paraphrase"`
+		Blocked       bool      `json:"blocked"`
+		BlockedReason string    `json:"blocked_reason"`
 	}
 	if err := decodeLenient(raw, &parsed); err != nil {
-		return nil, nil, "", fmt.Errorf("seat %s: %w", seat, err)
+		return nil, nil, nil, fmt.Errorf("seat %s: %w", seat, err)
 	}
 	var out []Finding
 	var warnings []string
-	paraphrase := strings.TrimSpace(parsed.Paraphrase)
-	// The paraphrase is a comprehension-seat deliverable: another seat
-	// writing one is dropped here, not only omitted in the prompt.
-	if seat != string(SeatComprehension) {
-		paraphrase = ""
+	var claim *CompClaim
+	// The paraphrase and the blocked claim are comprehension-seat
+	// deliverables: another seat writing them is dropped here, not only
+	// omitted in the prompt.
+	if seat == string(SeatComprehension) {
+		claim = &CompClaim{
+			Paraphrase: strings.TrimSpace(parsed.Paraphrase),
+			Blocked:    parsed.Blocked,
+			Reason:     strings.TrimSpace(parsed.BlockedReason),
+		}
 	}
 	for i, f := range parsed.Findings {
 		f.Seat = seat
@@ -289,5 +297,5 @@ func parseFindings(answer, seat string, lineCount int) ([]Finding, []string, str
 		f.ID = ""
 		out = append(out, f)
 	}
-	return out, warnings, paraphrase, nil
+	return out, warnings, claim, nil
 }

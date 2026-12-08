@@ -145,6 +145,22 @@ type Ref struct {
 	Reason string `json:"reason,omitempty"` // why unresolved
 }
 
+// CompClaim carries the comprehension seat's top-level report deliverables:
+// the paraphrase (§Council) and the blocked claim (§Run pipeline — the gate
+// acts on the claim alone, never on the findings). Other seats return nil.
+type CompClaim struct {
+	// Paraphrase is how a fresh reader reads the document.
+	Paraphrase string
+	// Blocked is true only when the seat cannot paraphrase what the
+	// artifact asks because the content of a required step lives outside
+	// the envelope — a referenced document, checklist, or attachment that
+	// was not provided. Defects of the text are findings, never blockers.
+	Blocked bool
+	// Reason explains the blocked claim; the judge reads it as the
+	// claim's rationale alongside the quoted missing-material finding.
+	Reason string
+}
+
 // RunReport is the full structured output of one scout review.
 type RunReport struct {
 	Artifact       string                `json:"artifact"`
