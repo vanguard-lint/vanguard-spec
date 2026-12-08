@@ -7,7 +7,7 @@ watches:
   review_after: 30d
 ---
 
-# lockfile â€” Canonical Attestation Record
+# lockfile — Canonical Attestation Record
 
 Reads and writes `vanguard.lock`, the git-committed attestation record.
 Defines a canonical serialization (ids sorted lexicographically, fixed field
@@ -18,7 +18,7 @@ other.
 
 ## Interface
 
-- `Version = 1` â€” lock schema version; an unknown major fails closed
+- `Version = 1` — lock schema version; an unknown major fails closed
   [lockfile.go:Version].
 - `Entry{Anchor, ObservedAt, ScopeTreeHash, ScopeFileCount, ContentHash,
   ScopeSnapshot, Target, unknown}` — anchor present = git mode, scope_snapshot
@@ -26,15 +26,16 @@ other.
   content_hash only; `Target` names a non-primary target (0.4.0), omitted
   means primary, and older binaries read it as unknown data
   [lockfile.go:Entry].
-- `Load(path) (*Lock, []byte, error)` â€” parse plus the exact on-disk bytes
+- `Load(path) (*Lock, []byte, error)` — parse plus the exact on-disk bytes
   for the compare-and-swap [lockfile.go:Load].
-- `Lock{Version, Docs}` â€” the parsed lock: schema version and the id â†’
+- `Lock{Version, Docs}` — the parsed lock: schema version and the id â†’
   `Entry` map [lockfile.go:Lock].
-- `Parse(raw) (*Lock, error)` â€” decode lock bytes; unknown version fails
-  closed [lockfile.go:Parse].
-- `Serialize(lock) []byte` â€” the canonical, byte-deterministic form
+- `Parse(raw) (*Lock, error)` — decode lock bytes; unknown version fails
+  closed, and trailing data after the lock object is corruption (a second
+  JSON value fails; trailing whitespace stays legal) [lockfile.go:Parse].
+- `Serialize(lock) []byte` — the canonical, byte-deterministic form
   [lockfile.go:Serialize].
-- `Save(path, lock, captured) error` â€” CAS write: captured nil requires the
+- `Save(path, lock, captured) error` — CAS write: captured nil requires the
   file absent; otherwise on-disk bytes must equal captured; writers serialize
   through an exclusive `.cas` token (stolen after 10s, so a crashed writer
   never wedges the store); temp file + rename [lockfile.go:Save,
@@ -54,16 +55,18 @@ other.
 - The check-then-write window is mutual exclusion, not hope: a concurrent
   loser must observe the winner canonical bytes unchanged (0 lost updates)
   [loser_test.go:TestCASLoserLeavesWinnerBytes].
-- A CAS conflict aborts with "lock changed during observe â€” re-run"; writes
+- A CAS conflict aborts with "lock changed during observe - re-run"; writes
   are atomic via temp file + rename [lockfile.go:Save, lockfile.go:atomicWrite].
 
 ## Side effects
 
-Reads and writes the lock file; atomic writes through os.WriteFile + os.Rename
+Reads and writes the lock file; atomic writes through os.CreateTemp + fsync +
+os.Rename with a bounded sharing-violation retry
 [lockfile.go:Load, lockfile.go:atomicWrite].
 
 ## Verification
 
 Canonical form byte-stability, round trips, empty-lock scaffold bytes,
-unknown-field preservation, corrupt-lock failures, CAS pass/abort with no
-temp leftovers, and the snapshot shape [lockfile_test.go].
+unknown-field preservation, corrupt-lock failures including trailing data
+after the lock object, CAS pass/abort with no temp leftovers, and the
+snapshot shape [lockfile_test.go].
