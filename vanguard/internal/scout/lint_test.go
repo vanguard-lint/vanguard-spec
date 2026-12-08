@@ -121,3 +121,67 @@ func TestSanitizeSecretsComposesOnOneLine(t *testing.T) {
 		t.Fatalf("expected 2 hits, got %+v", hits)
 	}
 }
+
+func findMarkdownHit(t *testing.T, hits []LintHit, rule string) *LintHit {
+	t.Helper()
+	for i := range hits {
+		if hits[i].Gate == CheckMarkdown && hits[i].Rule == rule {
+			return &hits[i]
+		}
+	}
+	return nil
+}
+
+// A fence opened and never closed is reported at the opening line.
+func TestLintUnclosedFence(t *testing.T) {
+	res := RunLint("intro line\n```go\nfn(){}\nnever closed\n")
+	hit := findMarkdownHit(t, res.Hits, "markdown_unclosed_fence")
+	if hit == nil {
+		t.Fatalf("unclosed fence must be reported, got %+v", res.Hits)
+	}
+	if hit.Line != 2 {
+		t.Fatalf("hit line = %d, want the opening fence line 2", hit.Line)
+	}
+}
+
+// A closed fence and a balanced document produce no markdown hits.
+func TestLintClosedFenceClean(t *testing.T) {
+	res := RunLint("```go\nfn(){}\n```\nafter the fence\n")
+	if hit := findMarkdownHit(t, res.Hits, "markdown_unclosed_fence"); hit != nil {
+		t.Fatalf("closed fence must not be reported: %+v", res.Hits)
+	}
+}
+
+// A row whose cell count differs from its header is reported at the row,
+// with the header line named in the detail.
+func TestLintBrokenTable(t *testing.T) {
+	res := RunLint("| a | b |\n|---|---|\n| one |\n| x | y |\n")
+	hit := findMarkdownHit(t, res.Hits, "markdown_broken_table")
+	if hit == nil {
+		t.Fatalf("broken table row must be reported, got %+v", res.Hits)
+	}
+	if hit.Line != 3 {
+		t.Fatalf("hit line = %d, want the offending row line 3", hit.Line)
+	}
+	if !strings.Contains(hit.Detail, "line 1") {
+		t.Fatalf("detail must name the header line: %q", hit.Detail)
+	}
+}
+
+// Pipes inside inline code spans and escaped pipes are cell content, not
+// separators: these rows are not broken.
+func TestLintTablePipesInContentClean(t *testing.T) {
+	res := RunLint("| a | b |\n|---|---|\n| `x|y` | z |\n| x\\|y | w |\n")
+	if hit := findMarkdownHit(t, res.Hits, "markdown_broken_table"); hit != nil {
+		t.Fatalf("content pipes must not count as separators: %+v", hit)
+	}
+}
+
+// Tables inside code fences are quoted examples, not the artifact's own
+// tables, and are skipped.
+func TestLintTableInsideFenceSkipped(t *testing.T) {
+	res := RunLint("```\n| a | b |\n|---|---|\n| one |\n```\n")
+	if hit := findMarkdownHit(t, res.Hits, "markdown_broken_table"); hit != nil {
+		t.Fatalf("fenced table must be skipped: %+v", hit)
+	}
+}

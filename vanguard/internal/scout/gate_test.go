@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -17,9 +18,12 @@ const gateArtifact = "Deploy the bundle to staging.\nThe pipeline handles it aut
 func gateSetup(t *testing.T, answer func(system, user, model string) string) (*RunReport, int) {
 	t.Helper()
 	t.Setenv("SCOUT_TEST_KEY", "test-key")
+	var mu sync.Mutex
 	calls := 0
 	baseURL := newMockLLM(t, func(system, user, model string) string {
+		mu.Lock()
 		calls++
+		mu.Unlock()
 		return answer(system, user, model)
 	})
 	dir := t.TempDir()
