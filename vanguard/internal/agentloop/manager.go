@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"sync"
+	"time"
 )
 
 // AgentManager maintains scoped ReactLoopAgent instances per SessionID
@@ -73,7 +74,13 @@ func (m *AgentManager) ResetSession(ctx context.Context, sessionID string) error
 	if ag != nil {
 		// The cancelled turn's final persist (Background context) must land
 		// BEFORE the store delete, or it re-writes the deleted session.
-		ag.WaitIdle(ctx)
+		// WaitIdle must not ride the request ctx: a caller that already
+		// hung up would skip the wait entirely and let the persist race
+		// the delete. Wait on a detached bound that outlasts the persist's
+		// own 10s budget (agent.go saveCtx), so it lands or fails first.
+		deadline, cancelWait := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancelWait()
+		ag.WaitIdle(deadline)
 	}
 	if m.store != nil {
 		return m.store.Delete(ctx, sessionID)

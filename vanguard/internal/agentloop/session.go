@@ -350,7 +350,13 @@ func (s *Session) Append(eventType SessionEventType, op *SurfaceOp, sourceSeqs [
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.appendLocked(eventType, op, sourceSeqs, raw)
+}
 
+// appendLocked commits one event; s.mu must be held. Append is the public
+// entry — CloseInterruptedTurn scans and appends atomically under one lock,
+// so the open-turn check cannot race a concurrent closer into duplicates.
+func (s *Session) appendLocked(eventType SessionEventType, op *SurfaceOp, sourceSeqs []int, raw []byte) (SessionEvent, error) {
 	ev := SessionEvent{
 		Seq:             len(s.events),
 		Type:            eventType,
@@ -555,8 +561,12 @@ func (s *Session) NextTurnNumber() int {
 
 // CloseInterruptedTurn appends a turn/end("interrupted") closer if the last turn never closed
 // (matching DeepSeek Harness crash-orphan recovery during session resume).
+// The scan and the append share one write lock: a check-then-act split let
+// two concurrent callers both see an open turn and both write a closer —
+// or mislabel a turn that ended properly in between.
 func (s *Session) CloseInterruptedTurn() (bool, error) {
-	s.mu.RLock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	lastTurn := 0
 	open := false
 	for _, ev := range s.events {
@@ -574,15 +584,20 @@ func (s *Session) CloseInterruptedTurn() (bool, error) {
 			}
 		}
 	}
-	s.mu.RUnlock()
 	if !open {
 		return false, nil
 	}
-	_, err := s.Append(EventTurnEnd, nil, nil, TurnEndData{
+	raw, err := json.Marshal(TurnEndData{
 		Turn:   lastTurn,
 		Reason: TurnEndReason{Kind: "interrupted"},
 	})
-	return err == nil, err
+	if err != nil {
+		return false, fmt.Errorf("marshal %s event payload: %w", EventTurnEnd, err)
+	}
+	if _, err := s.appendLocked(EventTurnEnd, nil, nil, raw); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SessionStore persists and loads durable agent sessions.
