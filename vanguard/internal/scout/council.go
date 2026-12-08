@@ -154,11 +154,11 @@ func survivingJudgeFailures(clusters []Cluster) []string {
 
 // sweepFailedJudges gives MAJOR clusters one more judge attempt after the
 // first wave — the seat traffic has drained by then, so a rate-limited
-// judge window has usually passed. Only call-level failures (rate limit,
-// empty answer, provider error) are retried; config errors
-// ("judge unavailable") are permanent. A failure that survives the sweep
-// keeps UNVERIFIED_SUSPICION and stays in the report errors — a judge
-// failure never fabricates CONFIRMED or REJECTED.
+// judge window has usually passed. Call-level failures (rate limit, empty
+// answer, provider error) and unparseable judge answers are retried;
+// config errors ("judge unavailable") are permanent. A failure that
+// survives the sweep keeps UNVERIFIED_SUSPICION and stays in the report
+// errors — a judge failure never fabricates CONFIRMED or REJECTED.
 func (c *modelCaller) sweepFailedJudges(ctx context.Context, artifact string, targets []*Cluster, byID map[string]Finding) {
 	var sweep []*Cluster
 	for _, cl := range targets {
@@ -198,20 +198,29 @@ func (c *modelCaller) judgeCluster(ctx context.Context, artifact string, cl Clus
 		return string(VerdictUnverifiedSuspicion), "judge unavailable: " + err.Error()
 	}
 	claim := buildClaim(artifact, cl, byID)
-	answer, err := c.ask(ctx, ref, judgePrompt(c.cfg.Language, c.judgeLens), claim, "judge")
-	if err != nil {
-		return string(VerdictUnverifiedSuspicion), "judge call failed: " + err.Error()
-	}
-	raw, err := extractJSON(answer)
-	if err != nil {
-		return string(VerdictUnverifiedSuspicion), "judge answer unparseable"
-	}
+	// The verdict JSON is validated inside the ask budget: an unparseable
+	// answer is a transient formatting failure, not a permanent one, and
+	// only when all three attempts plus the sweep fail does the cluster
+	// stay UNVERIFIED_SUSPICION (bug sweep: "judge answer unparseable" was
+	// terminal and never swept, leaving MAJOR clusters unverified despite
+	// the rc.3 contract that no MAJOR claim dies unverified for want of a
+	// retry).
 	var verdict struct {
 		Verdict   string `json:"verdict"`
 		Rationale string `json:"rationale"`
 	}
-	if err := decodeLenient(raw, &verdict); err != nil {
-		return string(VerdictUnverifiedSuspicion), "judge answer unparseable"
+	_, err = c.askValidated(ctx, ref, judgePrompt(c.cfg.Language, c.judgeLens), claim, "judge", func(a string) error {
+		raw, err := extractJSON(a)
+		if err != nil {
+			return fmt.Errorf("judge answer unparseable: %w", err)
+		}
+		if err := decodeLenient(raw, &verdict); err != nil {
+			return fmt.Errorf("judge answer unparseable: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return string(VerdictUnverifiedSuspicion), "judge call failed: " + err.Error()
 	}
 	switch strings.ToUpper(strings.TrimSpace(verdict.Verdict)) {
 	case "CONFIRMED":
