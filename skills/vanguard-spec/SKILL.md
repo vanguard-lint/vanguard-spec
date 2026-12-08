@@ -104,6 +104,29 @@ vanguard scout config migrate                               # one-time wiring sp
 5. Export the API key under the env var named by `--api-key-env`.
 6. Smoke-run one small file: `vanguard scout docs/short-spec.md -f json`.
 
+### Setup topologies
+
+- **Fresh repository**: `vanguard init` scaffolds `.vanguard/` (vanguard.yaml,
+  empty lock, schemas/) and reminds you to commit it immediately - the lock
+  is the shared attestation record; un-committed, a fresh clone reports
+  lock-lost and every document reads stale.
+- **Repository that already vendors vanguard**: `init` refuses when
+  `.vanguard` exists. Keep the store as-is - scout reviews any single file
+  without touching the store, and anchors move only by `observe`, a human
+  attestation act. To bring more documents under freshness coverage, add a
+  `doc_roots` entry instead of re-initializing.
+- **Committed vs user-side**: committed files carry topology and policy
+  only (`.vanguard/vanguard.yaml` for discovery/doc_roots/targets, the
+  committed `.vanguard/scout.yaml` for policy such as `language`). All LLM
+  wiring - base_url, api_key_env, models - lives in `~/.vanguard/scout.yaml`;
+  a store config carrying wiring fails loud with a `scout config migrate`
+  hint.
+- **Documents outside the store**: `doc_roots` adds repository-relative
+  roots (for example `docs/`) beside the primary `.vanguard/docs/` root;
+  per-root `discovery` globs are optional and inherit the global globs
+  (default `**/*.md`). Globs use a closed syntax - no nested braces, no
+  fused `**`, no `../` escapes.
+
 ## Running a review
 
 `scout` takes exactly one file per invocation:
