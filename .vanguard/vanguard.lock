@@ -104,9 +104,9 @@
       "content_hash": "sha256:44086de7d394b9ae9be3601cd4263a8500288eb6c8a1cecb6e844c8f5321ca6e"
     },
     "readme": {
-      "anchor": "79496bcbbe2ae2c68cab14554a80a25837ff94a8",
-      "observed_at": "2026-11-04T05:35:01Z",
-      "scope_tree_hash": "sha256v2:32dbb4656a5d831c45d4d0aea6b7dab26da8650d14e5d0b13c72c4f9ab9ea651",
+      "anchor": "12b746c98cc42d36f362820d54a3c685b017c102",
+      "observed_at": "2026-12-08T10:47:33Z",
+      "scope_tree_hash": "sha256v2:8cff195c2ed4fa6450c45d6b9c88d6eee50e41f74d9942dad0112daf6ba07a70",
       "scope_file_count": 1,
       "content_hash": "sha256:fb7cea99da6d18e376ee423da70d292a4c5b16f507012761cde3b063ec95d640"
     },
