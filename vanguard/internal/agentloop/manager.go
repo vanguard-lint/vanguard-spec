@@ -15,6 +15,19 @@ type AgentManager struct {
 	streamer LLMStreamer
 	store    SessionStore
 	agents   map[string]*ReactLoopAgent
+	// leases refcounts in-flight Ask turns per agent. The agents map only
+	// ever grew (entries were dropped solely by ResetSession), so a
+	// long-running host leaked one agent per session forever (bug sweep).
+	// The last lease release evicts the map entry — only while the agent
+	// sits idle, so queued turns keep their agent.
+	leases map[*ReactLoopAgent]*agentLease
+}
+
+// agentLease tracks one agent's active holders plus the session that
+// registered it (needed to evict the right map entry).
+type agentLease struct {
+	sessionID string
+	holders   int
 }
 
 func NewAgentManager(cfg AgentConfig, streamer LLMStreamer, store SessionStore) *AgentManager {
@@ -26,6 +39,7 @@ func NewAgentManager(cfg AgentConfig, streamer LLMStreamer, store SessionStore) 
 		streamer: streamer,
 		store:    store,
 		agents:   make(map[string]*ReactLoopAgent),
+		leases:   make(map[*ReactLoopAgent]*agentLease),
 	}
 }
 
@@ -46,7 +60,9 @@ func (m *AgentManager) Model() string {
 	return ""
 }
 
-// AgentFor returns the dedicated ReactLoopAgent for sessionID.
+// AgentFor returns the dedicated ReactLoopAgent for sessionID. Lookup or
+// create only — it does not evict; idle eviction happens on lease release
+// (acquireAgent), explicit eviction on ResetSession.
 func (m *AgentManager) AgentFor(sessionID string) *ReactLoopAgent {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -56,6 +72,39 @@ func (m *AgentManager) AgentFor(sessionID string) *ReactLoopAgent {
 	ag := NewReactLoopAgent(m.cfg, m.streamer, m.store)
 	m.agents[sessionID] = ag
 	return ag
+}
+
+// acquireAgent returns the session's agent plus a release func: holders++
+// under the manager lock; the release drops the count and, on the last
+// holder, evicts the map entry — only when this agent is still the one
+// registered for the session and sits idle (a ResetSession replacement or
+// a mid-turn agent keeps working).
+func (m *AgentManager) acquireAgent(sessionID string) (*ReactLoopAgent, func()) {
+	ag := m.AgentFor(sessionID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l, ok := m.leases[ag]
+	if !ok {
+		l = &agentLease{sessionID: sessionID}
+		m.leases[ag] = l
+	}
+	l.holders++
+	return ag, func() { m.releaseAgent(ag, l) }
+}
+
+func (m *AgentManager) releaseAgent(ag *ReactLoopAgent, l *agentLease) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if l.holders > 0 {
+		l.holders--
+	}
+	if l.holders > 0 {
+		return
+	}
+	delete(m.leases, ag)
+	if cur, ok := m.agents[l.sessionID]; ok && cur == ag && ag.Phase() == PhaseIdle {
+		delete(m.agents, l.sessionID)
+	}
 }
 
 // ResetSession deletes persisted state and detaches the in-memory agent for sessionID.
@@ -69,6 +118,7 @@ func (m *AgentManager) ResetSession(ctx context.Context, sessionID string) error
 		a.mu.Unlock()
 		ag = a
 		delete(m.agents, sessionID)
+		delete(m.leases, a) // the cancelled turn's own release must not re-evict anything
 	}
 	m.mu.Unlock()
 	if ag != nil {
@@ -103,7 +153,12 @@ func (m *AgentManager) Ask(ctx context.Context, input TurnInput, resetSession bo
 			log.Printf("agentloop: reset session %s failed (old conversation may be kept): %v", sid, err)
 		}
 	}
-	ag := m.AgentFor(sid)
+	// Hold a lease for the turn: the agent stays registered while the
+	// turn runs and is evicted after the last concurrent holder ends
+	// (bug sweep: the map only shrank via ResetSession, so long-running
+	// hosts leaked one agent per session).
+	ag, release := m.acquireAgent(sid)
+	defer release()
 	return ag.RunTurn(ctx, input)
 }
 
