@@ -440,3 +440,49 @@ func TestUnbornRepository(t *testing.T) {
 		t.Fatalf("unborn HEAD = %q %v", head, err)
 	}
 }
+
+// A tracked file deleted from the worktree (or the index) has no bytes to
+// compare: it is churn outright, not an IO failure. Falling through to the
+// byte comparison read the missing file as an error and refused observe
+// instead of listing the deletion (bug sweep F3).
+func TestDirtyDeletedTrackedFile(t *testing.T) {
+	t.Run("worktree delete", func(t *testing.T) {
+		root, _ := initRepo(t)
+		if err := os.Remove(filepath.Join(root, "docs", "guide.md")); err != nil {
+			t.Fatal(err)
+		}
+		p := openGit(t, root)
+		dirty, warnings, err := p.Dirty([]string{"docs/**"})
+		if err != nil {
+			t.Fatalf("a deleted tracked file must be churn, got error: %v", err)
+		}
+		if len(warnings) != 0 {
+			t.Fatalf("unexpected warnings: %v", warnings)
+		}
+		if len(dirty) != 1 || dirty[0] != "docs/guide.md" {
+			t.Fatalf("dirty = %v, want docs/guide.md", dirty)
+		}
+	})
+	t.Run("staged delete", func(t *testing.T) {
+		root, _ := initRepo(t)
+		repo, err := git.PlainOpen(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := repo.Worktree()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Remove("docs/guide.md"); err != nil {
+			t.Fatal(err)
+		}
+		p := openGit(t, root)
+		dirty, _, err := p.Dirty([]string{"docs/**"})
+		if err != nil {
+			t.Fatalf("a staged deletion must be churn, got error: %v", err)
+		}
+		if len(dirty) != 1 || dirty[0] != "docs/guide.md" {
+			t.Fatalf("dirty = %v, want docs/guide.md", dirty)
+		}
+	})
+}

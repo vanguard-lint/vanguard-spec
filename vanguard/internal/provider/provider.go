@@ -387,6 +387,14 @@ func (g *GitProvider) Dirty(globs []string) ([]string, []string, error) {
 		if !claimed {
 			continue
 		}
+		if s.Worktree == git.Deleted || s.Staging == git.Deleted {
+			// A deleted file has no worktree bytes to compare — churn
+			// outright. Falling through to the byte comparison read a
+			// missing file as an IO failure and refused the run instead
+			// of listing the churn (bug sweep F3).
+			out = append(out, path)
+			continue
+		}
 		if s.Worktree == git.Untracked || s.Staging == git.Untracked {
 			out = append(out, path)
 			continue
