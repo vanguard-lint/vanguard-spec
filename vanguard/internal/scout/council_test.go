@@ -242,6 +242,84 @@ func TestSweepRecoversFailedJudge(t *testing.T) {
 	}
 }
 
+// unparseableJudgeMock serves HTTP 200 SSE streams whose content is prose
+// (no JSON) for the first failures calls, then a clean verdict. Requests
+// are counted.
+func unparseableJudgeMock(t *testing.T, failures int, calls *int) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*calls++
+		body := "I could not produce the requested JSON verdict."
+		if *calls > failures {
+			body = `{"verdict":"CONFIRMED","rationale":"quote matches"}`
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{"co" + "ntent": body}, ""))
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{}, "stop"))
+		_, _ = fmt.Fprint(w, "data: [DO"+"NE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// An unparseable judge answer is a transient formatting failure: the ask
+// budget absorbs three attempts, the sweep gets one more, and the MAJOR
+// cluster closes CONFIRMED (bug sweep: "judge answer unparseable" was
+// terminal — never swept — so a formatting hiccup left the claim
+// unverified forever, against the rc.3 contract that no MAJOR claim dies
+// unverified for want of a retry).
+func TestSweepRecoversUnparseableJudgeAnswer(t *testing.T) {
+	t.Setenv("SCOUT_TEST_KEY", "test-key")
+	calls := 0
+	baseURL := unparseableJudgeMock(t, 3, &calls)
+	cfg := scoutTestConfig(baseURL)
+	cfg.defaults()
+	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
+	caller.sweepDelay = 10 * time.Millisecond
+	clusters := []Cluster{{
+		Kind: KindAmbiguous, Severity: SeverityMajor, Evidence: EvidenceQuoted,
+		Span: LineSpan{1, 1}, Seats: []string{"clarity", "loophole"},
+	}}
+	caller.closeVerdicts(context.Background(), "x\n", clusters, nil)
+	if clusters[0].Verdict != VerdictConfirmed {
+		t.Fatalf("sweep must recover an unparseable judge answer, got %s (%s)", clusters[0].Verdict, clusters[0].ClosingRule)
+	}
+	if calls != 4 {
+		t.Fatalf("expected three budget attempts plus one sweep call, got %d calls", calls)
+	}
+}
+
+// When even the sweep's attempts fail to parse, the cluster stays
+// UNVERIFIED_SUSPICION and the failure lands in the report errors — never
+// fabricated into a verdict.
+func TestUnparseableJudgeSurvivorIsReported(t *testing.T) {
+	t.Setenv("SCOUT_TEST_KEY", "test-key")
+	calls := 0
+	baseURL := unparseableJudgeMock(t, 99, &calls)
+	cfg := scoutTestConfig(baseURL)
+	cfg.defaults()
+	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
+	caller.sweepDelay = 10 * time.Millisecond
+	clusters := []Cluster{{
+		Kind: KindAmbiguous, Severity: SeverityMajor, Evidence: EvidenceQuoted,
+		Span: LineSpan{1, 1}, Seats: []string{"clarity", "loophole"},
+	}}
+	caller.closeVerdicts(context.Background(), "x\n", clusters, nil)
+	if clusters[0].Verdict != VerdictUnverifiedSuspicion {
+		t.Fatalf("permanently unparseable must stay UNVERIFIED_SUSPICION, got %s", clusters[0].Verdict)
+	}
+	errs := survivingJudgeFailures(clusters)
+	found := false
+	for _, e := range errs {
+		if strings.Contains(e, "unparseable") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("surviving unparseable failure must be reported, got %v", errs)
+	}
+}
+
 // retryDelay must wait out a provider-stated reset window instead of the
 // fixed 300ms that dies inside it, and cap pathological values.
 func TestRetryDelayHonorsResetWindow(t *testing.T) {

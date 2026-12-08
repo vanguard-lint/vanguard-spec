@@ -94,6 +94,16 @@ func (c *modelCaller) recordError(format string, args ...any) {
 // else keeps the base delay. Context cancellation is never retried
 // (design §12.1).
 func (c *modelCaller) ask(ctx context.Context, ref ModelRef, system, user string, sessionTag string) (string, error) {
+	return c.askValidated(ctx, ref, system, user, sessionTag, nil)
+}
+
+// askValidated is ask with an optional answer validator riding the same
+// three-attempt budget. A structurally unparseable answer is a transient
+// model formatting failure, not a provider failure, but it burns the same
+// budget: the judge must not lose a MAJOR claim to a malformed verdict
+// JSON when a fresh attempt usually produces a clean one (rc.3: a lone
+// seat is no reason to let a MAJOR claim die unverified).
+func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, user, sessionTag string, validate func(string) error) (string, error) {
 	if err := c.cfg.Validate(); err != nil {
 		return "", fmt.Errorf("scout config invalid: %w", err)
 	}
@@ -118,6 +128,9 @@ func (c *modelCaller) ask(ctx context.Context, ref ModelRef, system, user string
 			sessionID += "-retry"
 		}
 		answer, err := c.oneTurn(ctx, ref, prov, key, system, user, sessionID, sessionTag)
+		if err == nil && validate != nil {
+			err = validate(answer)
+		}
 		if err == nil {
 			return answer, nil
 		}
