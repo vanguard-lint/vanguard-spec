@@ -247,7 +247,8 @@ goes to the judge too, because some seats are alone by rule (clarity
 withdraws from loophole clusters, so a pure LOOPHOLE finding has one vote)
 and a MAJOR claim must not die unverified for lack of company. Every cluster
 records who found it, the evidence, and the closing rule — traceable end to
-end.
+end. A judge call that fails transiently does not close the cluster for
+good: one sweep retry runs after the council drains (see error cases).
 
 **Seat participation is reported** (`seats responded: X/Y`, counted over
 staffing instances — see Seat staffing below). A council where no seat voted
@@ -302,10 +303,12 @@ traced.
 ### Error cases (failures of scout itself)
 
 1. Provider unreachable, rate-limited, or empty answer: the affected call is
-   retried once; a persistent failure discards that seat's vote, records a
-   warning, and the run continues with the remaining seats. If no seat at
-   all responds, the run is an execution failure (exit 4), never a silent
-   "clean".
+   retried adaptively — up to three attempts, waiting out a provider-stated
+   rate-limit reset window before the next attempt, and using a rising
+   backoff for empty answers. A persistent failure discards that seat's
+   vote, records a warning, and the run continues with the remaining seats.
+   If no seat at all responds, the run is an execution failure (exit 4),
+   never a silent "clean".
 2. Seat answer is not valid JSON or violates the closed schema: the offending
    findings are dropped with a warning; a fully unparseable answer discards
    the seat's vote.
@@ -316,6 +319,14 @@ traced.
    wrong span: evidence downgraded to `opinion` mechanically; opinion alone
    can never confirm.
 5. Unreadable artifact: execution error (exit 4).
+6. Judge call fails on a MAJOR cluster (rate limit, empty answer, provider
+   error): the cluster is not silently buried. After the first judge wave
+   completes — when the seat traffic has drained — every cluster whose
+   judge call failed transiently gets exactly one sweep retry. A verdict
+   from the sweep closes the cluster normally; a failure that survives the
+   sweep leaves the cluster UNVERIFIED_SUSPICION and is recorded as an
+   execution error in the report. A judge failure never fabricates
+   CONFIRMED or REJECTED.
 
 ## Alternatives Considered
 
