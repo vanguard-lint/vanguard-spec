@@ -172,3 +172,22 @@ func TestSnapshotShape(t *testing.T) {
 		t.Fatal("hash-mode entry carries no anchor")
 	}
 }
+
+// Trailing data after the lock object is corruption: the CAS baseline must
+// fail closed, not parse a valid prefix and let the next write silently
+// discard the garbage on the next write (bug sweep F5).
+func TestParseRejectsTrailingData(t *testing.T) {
+	good := []byte(`{"version":1,"docs":{}}`)
+	if _, err := Parse(good); err != nil {
+		t.Fatalf("clean lock must parse: %v", err)
+	}
+	if _, err := Parse(append([]byte{}, append(good, []byte("\n\n")...)...)); err != nil {
+		t.Fatalf("trailing whitespace is not corruption: %v", err)
+	}
+	if _, err := Parse(append(good, []byte("\ngarbage\n")...)); err == nil {
+		t.Fatal("trailing garbage must fail closed")
+	}
+	if _, err := Parse(append(good, []byte(`{"version":1,"docs":{}}`)...)); err == nil {
+		t.Fatal("a second lock object must fail closed")
+	}
+}
