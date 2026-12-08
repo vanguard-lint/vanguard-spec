@@ -161,11 +161,11 @@
       "content_hash": "sha256:d199e53d9b9619af43254a820963edc268ae9637fe6d1542605267ffbd8fc470"
     },
     "vanguard-engine": {
-      "anchor": "85819421f74738210ab087e584ca90e245f0f3a0",
-      "observed_at": "2026-12-08T09:45:36Z",
-      "scope_tree_hash": "sha256v2:2df316716088e4046cf0e70f172405f07ff15ef276f117c6f7d28f992ab98a66",
-      "scope_file_count": 83,
-      "content_hash": "sha256:f9f689c8cd53fa83269df68a8a90b5d694d82c68e0f0d73bd99f5eb1bff637e5"
+      "anchor": "98ed701df661ec1e2f36c4c720e0cfdb4eee09d7",
+      "observed_at": "2026-12-08T09:57:22Z",
+      "scope_tree_hash": "sha256v2:149516740e9708be7694a99667fd00ae98dafa01747fe2ce4adc3de928c2e0f3",
+      "scope_file_count": 84,
+      "content_hash": "sha256:64be2cb40a512ef99dc4efa14e76ce140b2dbd194ce570f56175ce491740007e"
     }
   }
 }
