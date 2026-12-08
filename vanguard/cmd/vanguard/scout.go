@@ -166,7 +166,7 @@ func scoutProviderCmd() *cobra.Command {
 		},
 		&cobra.Command{
 			Use:   "remove <name>",
-			Short: "remove a provider and any seat models referencing it",
+			Short: "remove a provider and any seat or judge models referencing it",
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				store, err := findStore()
@@ -199,6 +199,15 @@ func scoutProviderCmd() *cobra.Command {
 					} else {
 						cfg.SeatModels[seat] = kept
 					}
+				}
+				// The judge is not a seat: a judge_model referencing the
+				// removed provider would fail Validate on every future
+				// review with exit 4 until hand-edited.
+				if cfg.JudgeModel.Provider == args[0] {
+					cfg.JudgeModel = scout.ModelRef{}
+				}
+				if err := cfg.Validate(); err != nil {
+					return err
 				}
 				if err := cfg.SaveUser(); err != nil {
 					return err
