@@ -62,7 +62,10 @@ func (m *AgentManager) ResetSession(ctx context.Context, sessionID string) error
 	m.mu.Lock()
 	var ag *ReactLoopAgent
 	if a, ok := m.agents[sessionID]; ok {
-		a.Cancel(CancelUser)
+		a.Cancel(CancelUser) // locks a.mu internally
+		a.mu.Lock()
+		a.epoch++ // reject turns queued before this reset (bug sweep F6/F7)
+		a.mu.Unlock()
 		ag = a
 		delete(m.agents, sessionID)
 	}
