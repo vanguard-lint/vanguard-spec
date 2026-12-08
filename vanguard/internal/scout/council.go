@@ -138,6 +138,20 @@ func (c *modelCaller) closeVerdicts(ctx context.Context, artifact string, cluste
 	c.sweepFailedJudges(ctx, artifact, targets, byID)
 }
 
+// survivingJudgeFailures names the clusters whose judge call failed and
+// stayed unverified after the sweep — the report errors must distinguish
+// "the judge could not run" from "the judge has not reached this cluster
+// yet" (design §error-cases 6).
+func survivingJudgeFailures(clusters []Cluster) []string {
+	var errs []string
+	for _, cl := range clusters {
+		if cl.Verdict == VerdictUnverifiedSuspicion && strings.HasPrefix(cl.ClosingRule, "judge ") {
+			errs = append(errs, fmt.Sprintf("cluster %s %s: %s", cl.ID, cl.Kind, cl.ClosingRule))
+		}
+	}
+	return errs
+}
+
 // sweepFailedJudges gives MAJOR clusters one more judge attempt after the
 // first wave — the seat traffic has drained by then, so a rate-limited
 // judge window has usually passed. Only call-level failures (rate limit,

@@ -143,6 +143,26 @@ func TestCloseVerdictsJudgeFailureDegrades(t *testing.T) {
 	if clusters[0].Verdict != VerdictUnverifiedSuspicion {
 		t.Fatalf("failed judge must degrade to UNVERIFIED_SUSPICION, got %s", clusters[0].Verdict)
 	}
+	// The surviving failure must surface in the report errors: an
+	// unverified cluster must be distinguishable from one the judge has
+	// not reached yet (design §error-cases 6).
+	errs := survivingJudgeFailures(clusters)
+	if len(errs) != 1 || !strings.Contains(errs[0], "judge call failed") {
+		t.Fatalf("surviving judge failure must be recorded, got %v", errs)
+	}
+}
+
+// Judge skips (deliberate non-MAJOR routing) are not failures: they must
+// not pollute the report errors.
+func TestSurvivingJudgeFailuresIgnoresJudgeSkips(t *testing.T) {
+	clusters := []Cluster{
+		{Kind: KindAmbiguous, Verdict: VerdictUnverifiedSuspicion, ClosingRule: "2+ seats agree but severity is non-MAJOR; judge skipped"},
+		{Kind: KindBloat, Verdict: VerdictUnverifiedSuspicion, ClosingRule: "judge unavailable: no judge model"},
+	}
+	errs := survivingJudgeFailures(clusters)
+	if len(errs) != 1 || !strings.Contains(errs[0], "judge unavailable") {
+		t.Fatalf("only judge failures must be recorded, got %v", errs)
+	}
 }
 
 func TestCloseVerdictsMinorTwoSeatsSkipsJudge(t *testing.T) {
