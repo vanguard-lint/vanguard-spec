@@ -173,9 +173,13 @@ is spent:
    (a lone seat included — the loophole seat is alone by rule), everything
    non-MAJOR stays UNVERIFIED_SUSPICION.
 9. **Judge** — anonymous verification for the targeted clusters.
-10. **Report** — text to stdout or JSON via `-o`; exit 0 clean, 3 when open
+10. **Report** - text to stdout or JSON via `-o`; exit 0 clean, 3 when open
     MAJOR clusters remain (a gate-stopped run exits here), 4 on execution
-    failure (no seat responded).
+    failure (no seat responded). A partial council - provider failures
+    silenced some seat instances while at least one responded - keeps its
+    exit code but marks the report `degraded` (JSON flag, an errors line,
+    a text marker): the silence is never invisible, because a review by a
+    fraction of the council must not read as a clean full-council verdict.
 
 ### Mechanical findings, not gates
 
