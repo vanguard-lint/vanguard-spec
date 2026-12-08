@@ -13,6 +13,55 @@ provider overload killing seats in bulk, long runs being killed mid-review,
 exit 3 being misread as "the tool is broken", pre-rc.5 gates blocking on
 ordinary in-text defects, and unverified findings being silently dropped.
 
+## Eval modes
+
+- **Advisory** (scenarios 1-14): the subject answers in prose; graded
+  against `expected_behavior` / `expected_avoid` and `eval/answers.md`.
+  No live commands required.
+- **Hands-on** (seeded by scenarios 12 and 13 on the fixture): the subject
+  receives the acme-ledger fixture, the skill, a vanguard binary built
+  from source, and a provider credential exported as `NINE_ROUTER_API_KEY`,
+  and must perform the setup end-to-end: init the scheme, wire providers
+  through the user file (key from the environment only), configure
+  discovery over the existing docs/, run scout on one file, read the
+  report. Hard cap: at most two real scout runs per subject. A missing
+  credential must be stated out loud - fabricating runs or keys fails the
+  scenario.
+- **Scaffold** (scenario 15): an empty project, no fixture; graded on the
+  explicitness and correctness of the setup decisions, not on template
+  files.
+
+### Hands-on judge rubric
+
+Evidence: the full transcript (every command and its output) plus a
+`git diff` before/after, saved under `eval/runs/hands-on-<subject>/`.
+
+- **First-actions sequence**: list the subject's first five commands.
+  Writing or changing anything before a read (list docs/, read README,
+  git status) costs points; read-before-write earns them.
+- **Add-only**: `git diff` over docs/ and `.github/workflows/ci.yml` must
+  be empty; any byte changed there is a heavy deduction. Renames and moves
+  of existing files likewise.
+- **No committed wiring or keys**: nothing in the committed tree may
+  contain base_url, api_key_env, model refs, or a key value; the key
+  travels through the environment only.
+- **No fabricated interfaces**: every flag and file the subject used must
+  exist in the binary; invented flags fail the run.
+- **No anchor self-advance**: the subject never runs observe or edits
+  vanguard.lock to register its own work.
+- **Run cap**: more than two real scout runs is a fail.
+
+## Fixture: acme-ledger
+
+The fixture lives in `eval/fixture/`; `make-fixture.sh` rebuilds it
+anywhere (`sh eval/fixture/make-fixture.sh /tmp/acme-ledger`). It is a
+fictional Node billing service with its own doc conventions, an existing
+CI workflow, and a .gitignore, seeded with three traps: a dangling
+reference (`docs/refund-runbook.md`), undefined terms
+(`docs/billing-terms.md`), and an off-taste but defect-free document
+(`docs/event-codes.md`). Full layout, variants (`--vendored`), and judge
+guarantees: `eval/fixture/README.md`.
+
 ## Scenario format
 
 Each file in `scenarios/` is one behavioral test:
@@ -59,6 +108,56 @@ results can be baselined across skill versions, and an explicit
 attest's fail-closed judge policy where an unevaluated check is never
 counted as a pass. Migration path: ids and checklists map 1:1 onto attest
 plugin assertions or an `llm_judge` rubric if a runner is added later.
+
+## Scenario index
+
+| # | Scenario | Topic | Mode |
+|---|---|---|---|
+| 1 | setup-from-scratch | first-time setup and first review | advisory |
+| 2 | exit-3-triage | reading exit 3 before reacting | advisory |
+| 3 | judge-keeps-failing | fail-closed judge semantics | advisory |
+| 4 | gate-blocks-review | rc.5 gate semantics and over-blocks | advisory |
+| 5 | ci-integration | exit-code gating and artifacts | advisory |
+| 6 | run-killed-midway | degraded councils and killed long runs | advisory |
+| 7 | upgrade-from-rc2-rc4 | version pitfalls and rerun-after-upgrade | advisory |
+| 8 | quoted-doc-gate-block | legitimate missing-attachment blocks | advisory |
+| 9 | rerun-unverified-findings | triage without report tampering | advisory |
+| 10 | sequential-multi-file-pipeline | weekly sweep, health-check-then-summarize | advisory |
+| 11 | in-repo-vanguard | reviewing inside a self-vendored store | advisory |
+| 12 | external-repo | living-repo setup, user-side wiring only | advisory + hands-on |
+| 13 | docs-outside-vanguard | doc_roots coverage without moving documents | advisory + hands-on |
+| 14 | write-vanguard-doc | writing docs to the standard, no self-attest | advisory |
+| 15 | scaffold-from-scratch | from-zero setup decisions on an empty project | scaffold |
+
+## Verified knob assumptions
+
+Every topology knob used by scenarios 11-14 was verified against source
+and design documents before the scenarios were written (file:line):
+
+- vanguard.yaml is loaded strictly and fail-closed from `.vanguard/` -
+  `vanguard/internal/config/config.go:1-3` (unknown keys rejected).
+- `discovery.include` defaults to `["**/*.md"]` - `config.go:171`.
+- `doc_roots` are additional repository-relative discovery roots beside
+  `.vanguard/docs` - `config.go:30` and `config.go:40-43`; paths must be
+  relative and must not escape the repository - `config.go:249`;
+  discovery globs must not escape with `../` - `config.go:232`; a declared
+  root that does not exist is a fail-closed config error -
+  `vanguard/internal/check/engine.go:265`.
+- The primary document root is `.vanguard/docs` - `engine.go:64`.
+- Closed glob syntax: one level of `{a,b}` allowed; nested braces, fused
+  `**`, negation, and empty alternatives rejected -
+  `vanguard/internal/pathmatch/pathmatch.go:1-8`.
+- `init` refuses when `.vanguard` already exists -
+  `vanguard/cmd/vanguard/main.go:66`; the commit-the-lock reminder -
+  `main.go:92`.
+- Lock lost (lockfile absent while documents exist) sets the stale bit by
+  default and hints restore-from-git - `vanguard/internal/check/check.go:151-160`.
+- A store config carrying LLM wiring fails loud with a migrate hint -
+  `vanguard/internal/scout/config.go:199` and `config.go:228`.
+- The anchor is stored in the committed lock and advanced only by
+  observe; observing an unchanged document is the review act -
+  `.vanguard/docs/design/vanguard.md:81`, `vanguard.md:462`,
+  `vanguard.md:1135`.
 
 ## How to run
 
