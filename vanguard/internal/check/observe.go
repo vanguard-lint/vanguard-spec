@@ -74,7 +74,23 @@ func (e *Engine) Observe(req ObserveRequest) (*Result, error) {
 		}
 		detached, midMerge, stateErr := gi.HeadState()
 		if stateErr != nil {
-			continue
+			// Fail-closed, like every other git query on this write path:
+			// an unreadable repository state must refuse the attestation,
+			// not skip the guard and observe into the unknown (bug sweep
+			// F14 — the error used to be swallowed with continue).
+			for _, d := range targets {
+				if d.Target != doc.Target {
+					continue
+				}
+				res.Refusals = append(res.Refusals, Refused{Doc: d.ID,
+					Reason: "IO failure",
+					Hints:  []string{fmt.Sprintf("the repository state could not be read: %v", stateErr)}})
+			}
+			env.Lock = LockReport{Changed: false, Path: lockRelPath(e.LockPath)}
+			env.Refused = res.Refusals
+			env.ExitBits = bits | BitFatal
+			res.Envelope = env
+			return res, nil
 		}
 		if midMerge {
 			for _, d := range targets {
@@ -275,7 +291,19 @@ func (e *Engine) attest(doc *docmodel.Doc, at time.Time) (lockfile.Entry, *refus
 			if docPath == "" {
 				docPath = storeRelDoc(filepath.Dir(e.StoreDir), e.StoreDir, doc.RelPath)
 			}
-			if status, err := e.StoreProv.FileStatus(docPath); err == nil && status != "clean" {
+			status, err := e.StoreProv.FileStatus(docPath)
+			switch {
+			case err != nil:
+				// Fail-closed: check.go refuses on the same query with
+				// "a git failure must surface" — the write path used to
+				// skip the precondition on error and attest anyway
+				// (bug sweep F9).
+				return lockfile.Entry{}, &refusal{
+					bit:    BitFatal,
+					reason: "IO failure",
+					hint:   fmt.Sprintf("the document status could not be read: %v", err),
+				}
+			case status != "clean":
 				return lockfile.Entry{}, &refusal{
 					bit:    BitFatal,
 					reason: "document not committed",
