@@ -82,10 +82,15 @@ func EvaluateRetry(cfg RetryPolicyConfig, err error, attempt int) (shouldRetry b
 	}
 
 	exp := math.Pow(cfg.BackoffMultiplier, float64(max(attempt-1, 0)))
-	base := time.Duration(float64(cfg.InitialDelay) * exp)
-	if base > cfg.MaxDelay {
-		base = cfg.MaxDelay
+	// Clamp in the float domain before the conversion: with unbounded
+	// attempts (RetryAlways, or an oversized MaxRetries) the product
+	// overflows int64 and wraps to a negative duration, which defeats the
+	// MaxDelay clamp below and turns the backoff into a hot retry loop.
+	baseF := float64(cfg.InitialDelay) * exp
+	if baseF > float64(cfg.MaxDelay) || baseF < 0 || math.IsInf(baseF, 0) {
+		baseF = float64(cfg.MaxDelay)
 	}
+	base := time.Duration(baseF)
 	randFn := cfg.RandFloat64
 	if randFn == nil {
 		randFn = rand.Float64
