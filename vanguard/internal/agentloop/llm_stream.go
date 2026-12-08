@@ -656,6 +656,12 @@ func consumeEnvelope(attempt *AssistantStreamAttempt, env *sseChunkEnvelope, onC
 		switch {
 		case IsContextWindowExceededError(detail):
 			emit(StreamChunk{Error: &LlmError{Code: ErrCodeContextWindowExceeded, Message: env.Error.Message}})
+		case HasRateLimitResetWindow(detail):
+			// SSE-borne rate-limit errors carry the same reset-window shape
+			// as HTTP 429 bodies — waitable, never QUOTA (bug sweep: quota
+			// wording with "(reset after Ns)" fell into the quota branch and
+			// the retry loop treated it as permanent).
+			emit(StreamChunk{Error: &LlmError{Code: ErrCodeRateLimit, Message: env.Error.Message, RetryAfter: ParseRetryAfterDetail(detail)}})
 		case IsQuotaExceededError(detail):
 			emit(StreamChunk{Error: &LlmError{Code: ErrCodeQuotaExceeded, Message: env.Error.Message}})
 		default:
