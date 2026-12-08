@@ -136,9 +136,9 @@ type ReactLoopAgent struct {
 	executor    *ToolExecutor
 	cancelFn    context.CancelCauseFunc
 	idleCond    *sync.Cond
-	epoch       uint64           // bumped by ResetSession: queued turns from before the reset must not run
-	headerReady map[string]int   // sessionID -> last ReplaceGeneration recorded for series header
-	turnEffort  string           // reasoning level for the running turn (guarded by the phase lock)
+	epoch       uint64         // bumped by ResetSession: queued turns from before the reset must not run
+	headerReady map[string]int // sessionID -> last ReplaceGeneration recorded for series header
+	turnEffort  string         // reasoning level for the running turn (guarded by the phase lock)
 }
 
 // NormalizeThinking maps a client-supplied level to a known value, or "" when unknown.

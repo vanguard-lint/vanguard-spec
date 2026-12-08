@@ -75,7 +75,6 @@ func runPython(t *testing.T, py, script, dir, sha string) error {
 	return err
 }
 
-
 // probe runs argv with the first candidate's sibling bin dirs prepended to
 // PATH (a raw sh.exe from Git's usr/bin has no MSYS PATH of its own).
 func probe(t *testing.T, argv ...string) (string, bool) {
