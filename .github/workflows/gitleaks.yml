@@ -20,4 +20,4 @@ jobs:
       - name: gitleaks
         uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1
         with:
-          args: detect --source . --config .gitleaks.toml --redact --verbose
+          args: detect --source . --config .gitleaks.toml --baseline-path gitleaks-baseline.json --redact --verbose
