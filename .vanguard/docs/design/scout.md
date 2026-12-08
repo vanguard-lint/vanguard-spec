@@ -159,10 +159,10 @@ is spent:
    material evidence; one CONFIRMED blocked claim stops the run: the
    report renders the paraphrase, the confirmed claim, and a note that
    the council was skipped, then exits 3. Findings alone — MAJOR
-   included — never stop the gate. A `blocked: false` answer, a judge-
-   rejected claim, or a judge failure on the gate path hands off to the
-   full council (fail-closed: an unverified claim never stops seven
-   seats).
+   included — never stop the gate. A `blocked: false` answer, a claim
+   without quotable evidence, a judge-rejected claim, or a judge
+   failure on the gate path hands off to the full council (fail-closed:
+   an unverified claim never stops seven seats).
 7. **Seats run in parallel** — the remaining seven (implementer, cutter,
    clarity, consistency, completeness, loophole, economy), each with its
    lens plus the shared output contract and the mechanical context above.
