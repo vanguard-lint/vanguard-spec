@@ -52,6 +52,9 @@ deterministic, and located.
   quoted inside a code fence is not a section, a fenced example bullet is
   not a claim, and a commented heading in a shell block violates no depth
   bound [structure.go:Validate].
+- A closed `---` frontmatter block at the top of the body is skipped like a
+  fence: a `## ` line inside YAML frontmatter is metadata, never a section
+  [structure.go:Validate].
 - A declared `max_depth` bounds the deepest ATX heading level; a deeper
   heading violates `structure_max_depth` at that heading's line
   [structure.go:Validate].
@@ -70,5 +73,6 @@ schemas, id grammar, max_depth cap rejection and heading-depth violations,
 missing/order/duplicate sections, uncited claims with exact lines (including
 citations on wrapped continuation lines), nested x-vanguard contracts in
 combinator branches and their ambiguous-distinct failure, fence invisibility
-for sections, bullets, and depth, valid-document passes, case-sensitive
-titles, format mismatch, and the nil profile [structure_test.go].
+for sections, bullets, and depth, frontmatter invisibility for sections,
+valid-document passes, case-sensitive titles, format mismatch, and the nil
+profile [structure_test.go].
