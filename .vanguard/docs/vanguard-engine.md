@@ -14,7 +14,8 @@ the design canon stays authoritative.
 
 ## Layout
 
-- `cmd/vanguard` — the CLI surface: init, check, observe, wired with cobra.
+- `cmd/vanguard` — the CLI surface: init, check, observe, and scout,
+  wired with cobra.
   Package contracts live in `engine/` beside this document — one per
   subsystem, each bound by `schema: package-contract` in its frontmatter:
   [hashnorm](engine/hashnorm.md), [pathmatch](engine/pathmatch.md),
@@ -61,15 +62,18 @@ the design canon stays authoritative.
   primary root plus declared `doc_roots` under one id namespace; the
   optional `target:` key binds a document to one named target.
 - `internal/lockfile` — canonical lockfile serialization (sorted ids, fixed
-  field order), forward-compatible unknown fields, compare-and-swap writes;
+  field order), forward-compatible unknown fields, trailing data after
+  the lock object rejected as corruption, compare-and-swap writes;
   entries carry an optional `target` field (omitted = primary, zero-migration
   both directions).
 - `internal/provider` — the git provider over go-git (tree OIDs, reachability,
   bounded recovery, chronological range attribution that stops at the
   anchor's reachable set) and the hash provider over plain directories;
-  dirty detection spawns no process — go-git status supplies stat-mismatch
-  candidates only, each confirmed by comparing worktree bytes against the
-  HEAD blob over the hashnorm pipeline, so `core.autocrlf` renormalization
+  dirty detection spawns no process — go-git status supplies the candidate
+  set only; modified candidates are confirmed by comparing worktree bytes
+  against the HEAD blob over the hashnorm pipeline, while untracked files
+  and deleted tracked files are churn outright (a deletion has no worktree
+  bytes to compare), so `core.autocrlf` renormalization
   cannot report phantom churn; within a run HEAD, the head tree, the
   status scan, the attribution baselines, anchor-reachability answers, and
   per-commit changed-path sets are captured once per target and shared by
@@ -85,13 +89,23 @@ the design canon stays authoritative.
   and attest N targets, each with or without git. Since 0.4.2 discovery
   spans additional `doc_roots` roots, validated fail-closed at load, with
   every additional-root document excluded from every watch scope.
+- `internal/scout` — the council reviewer behind `vanguard scout`: seat
+  staffing over OpenAI-compatible providers, mechanical lint gates, the
+  comprehension gate (the seat runs alone first; a judge-confirmed MAJOR
+  blocker stops the run before the council spends tokens, exit 3),
+  chairman clustering with judge verdicts, and the text/json report with
+  the design exit codes 0/3/4. Specified by [scout](design/scout.md),
+  not by a package contract.
+- `internal/agentloop` — the tool-calling loop the scout seats run on:
+  sessions, streaming, retries, and the tool surface.
 
 ## Guarantees already guarded by tests
 
 - The net-state rule decides staleness from the scope hash at HEAD; history
   is attribution only.
 - Observe is the only lock writer, with per-document refusals, monotonic
-  observed_at, the skew guard, and an atomic compare-and-swap write.
+  observed_at, the skew guard, fail-closed refusal when a git state
+  query errors, and an atomic compare-and-swap write.
 - Exit bits compose by OR: 1 fatal, 2 stale, 4 dirty, 8 gaps under strict,
   16 binding failed, 32 affected in range.
 
