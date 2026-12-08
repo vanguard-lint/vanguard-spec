@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -145,23 +146,40 @@ func toolParams(props map[string]schemaProp, required ...string) json.RawMessage
 	return json.RawMessage(b.String())
 }
 
-// resolveInside joins p onto root and fails when the result escapes it.
-// Lexical check only; symlink traversal is a documented v1 limitation.
-func (w *workspaceTools) resolveInside(p string) (string, error) {
+// resolveInside joins p onto root and fails when the result escapes it —
+// lexically or through symlinks. It returns the joined path and its
+// symlink-resolved location; reads must use the resolved path. The
+// containment check runs on both: a symlink inside the workspace that
+// points outside it (../secrets, /etc/passwd) used to turn read_file into
+// an arbitrary file read (bug sweep: the check was lexical only).
+func (w *workspaceTools) resolveInside(p string) (string, string, error) {
 	if p == "" {
-		return "", fmt.Errorf("empty path")
+		return "", "", fmt.Errorf("empty path")
 	}
 	// Windows treats "/x" as drive-relative, so a leading slash must be
 	// rejected explicitly alongside true absolute paths.
 	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\") || filepath.VolumeName(p) != "" {
-		return "", fmt.Errorf("absolute path not allowed: %s", p)
+		return "", "", fmt.Errorf("absolute path not allowed: %s", p)
 	}
 	clean := filepath.Clean(filepath.Join(w.root, p))
 	rootClean := filepath.Clean(w.root)
 	if clean != rootClean && !strings.HasPrefix(clean, rootClean+string(filepath.Separator)) {
-		return "", fmt.Errorf("path escapes workspace root: %s", p)
+		return "", "", fmt.Errorf("path escapes workspace root: %s", p)
 	}
-	return clean, nil
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		// Unresolvable (typically ENOENT): keep the lexical answer and let
+		// the caller's stat/read surface the real error.
+		return clean, clean, nil
+	}
+	rootResolved, rerr := filepath.EvalSymlinks(rootClean)
+	if rerr != nil {
+		rootResolved = rootClean
+	}
+	if resolved != rootResolved && !strings.HasPrefix(resolved, rootResolved+string(filepath.Separator)) {
+		return "", "", fmt.Errorf("path escapes workspace root through a symlink: %s", p)
+	}
+	return clean, resolved, nil
 }
 
 type readFileTool struct{ w *workspaceTools }
@@ -188,19 +206,28 @@ func (t readFileTool) Execute(_ context.Context, args json.RawMessage) (string, 
 	if err := decodeLenient(string(args), &in); err != nil {
 		return "", err
 	}
-	full, err := t.w.resolveInside(in.Path)
+	full, resolved, err := t.w.resolveInside(in.Path)
 	if err != nil {
 		return "", err
 	}
 	if rel, rerr := filepath.Rel(t.w.root, full); rerr == nil && isSensitivePath(rel) {
 		return "", fmt.Errorf("%s: sensitive file — scout never sends credential material to a provider", in.Path)
 	}
-	if fi, serr := os.Stat(full); serr != nil {
+	// The sensitive check also runs on the resolved location: a symlink
+	// with an innocuous name that targets .aws/credentials must refuse too.
+	rootResolved, rerr := filepath.EvalSymlinks(filepath.Clean(t.w.root))
+	if rerr != nil {
+		rootResolved = filepath.Clean(t.w.root)
+	}
+	if resRel, rerr := filepath.Rel(rootResolved, resolved); rerr == nil && isSensitivePath(resRel) {
+		return "", fmt.Errorf("%s: sensitive file — scout never sends credential material to a provider", in.Path)
+	}
+	if fi, serr := os.Stat(resolved); serr != nil {
 		return "", fmt.Errorf("read %s: %w", in.Path, serr)
 	} else if fi.Size() > maxReadFileStatBytes {
 		return "", fmt.Errorf("%s is %d bytes — too large for read_file (cap %d bytes)", in.Path, fi.Size(), maxReadFileStatBytes)
 	}
-	data, err := os.ReadFile(full)
+	data, err := os.ReadFile(resolved)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", in.Path, err)
 	}
@@ -252,11 +279,11 @@ func (t listDirTool) Execute(_ context.Context, args json.RawMessage) (string, e
 	if err := decodeLenient(string(args), &in); err != nil {
 		return "", err
 	}
-	full, err := t.w.resolveInside(in.Path)
+	_, resolved, err := t.w.resolveInside(in.Path)
 	if err != nil {
 		return "", err
 	}
-	entries, err := os.ReadDir(full)
+	entries, err := os.ReadDir(resolved)
 	if err != nil {
 		return "", fmt.Errorf("list %s: %w", in.Path, err)
 	}
@@ -306,6 +333,9 @@ func (t grepRepoTool) Execute(_ context.Context, args json.RawMessage) (string, 
 	walkErr := filepath.WalkDir(t.w.root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable entries are skipped, not fatal
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil // never follow a symlink: it can resolve outside the workspace
 		}
 		name := d.Name()
 		if d.IsDir() {

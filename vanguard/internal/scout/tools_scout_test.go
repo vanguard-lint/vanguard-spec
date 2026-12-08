@@ -37,12 +37,86 @@ func wsTools(t *testing.T, root string) *workspaceTools {
 func TestResolveInsideRejectsTraversal(t *testing.T) {
 	w := wsTools(t, testWorkspace(t))
 	for _, p := range []string{"..", "../outside.txt", "sub/../../escape", "/abs/path", ""} {
-		if _, err := w.resolveInside(p); err == nil {
+		if _, _, err := w.resolveInside(p); err == nil {
 			t.Fatalf("path %q must be rejected", p)
 		}
 	}
-	if _, err := w.resolveInside("sub/nested.txt"); err != nil {
+	if _, _, err := w.resolveInside("sub/nested.txt"); err != nil {
 		t.Fatalf("valid path rejected: %v", err)
+	}
+}
+
+// A symlink inside the workspace that resolves outside it must refuse, and
+// an internal symlink must keep working (bug sweep: the containment check
+// was lexical, so read_file followed evil -> ../secrets).
+func TestReadFileRefusesSymlinkEscape(t *testing.T) {
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("top secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "inside.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(root, "evil")); err != nil {
+		t.Fatal(err)
+	}
+	w := wsTools(t, root)
+	if _, err := (readFileTool{w}).Execute(context.Background(), json.RawMessage(`{"path":"evil"}`)); err == nil {
+		t.Fatal("read_file must refuse a symlink that resolves outside the workspace")
+	} else if !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("refusal must name the symlink escape, got: %v", err)
+	}
+	// An internal symlink keeps working.
+	if err := os.Symlink(filepath.Join(root, "inside.txt"), filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := (readFileTool{w}).Execute(context.Background(), json.RawMessage(`{"path":"alias"}`)); err != nil || !strings.Contains(out, "hello") {
+		t.Fatalf("internal symlink must stay readable, got %q, %v", out, err)
+	}
+}
+
+// The sensitive-file check must also fire on the resolved location: a
+// symlink with an innocuous name that targets credential material refuses.
+func TestReadFileRefusesSensitiveViaSymlink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".aws"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".aws", "credentials"), []byte("[default]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, ".aws", "credentials"), filepath.Join(root, "creds")); err != nil {
+		t.Fatal(err)
+	}
+	w := wsTools(t, root)
+	if _, err := (readFileTool{w}).Execute(context.Background(), json.RawMessage(`{"path":"creds"}`)); err == nil || !strings.Contains(err.Error(), "sensitive") {
+		t.Fatalf("resolved sensitive target must refuse, got: %v", err)
+	}
+}
+
+// grep_repo walks the workspace without following symlinks: a link to a
+// file outside the workspace must not leak content into tool output.
+func TestGrepRepoSkipsSymlinks(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "needle.txt"), []byte("NEEDLE_TOKEN\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "doc.md"), []byte("nothing here\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "needle.txt"), filepath.Join(root, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	w := wsTools(t, root)
+	out, err := (grepRepoTool{w}).Execute(context.Background(), json.RawMessage(`{"pattern":"NEEDLE_TOKEN"}`))
+	if err != nil {
+		t.Fatalf("grep: %v", err)
+	}
+	if strings.Contains(out, "NEEDLE_TOKEN") || strings.Contains(out, "link.txt") {
+		t.Fatalf("grep must not follow symlinks out of the workspace: %q", out)
 	}
 }
 
