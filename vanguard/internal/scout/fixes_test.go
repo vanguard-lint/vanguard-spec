@@ -147,6 +147,23 @@ func TestVerifyQuotesSpanCheck(t *testing.T) {
 	}
 }
 
+// A genuine "12 | x" text line must survive: unconditional stripping mangled
+// the quote and downgraded real quoted evidence to opinion — which also
+// starved the comprehension gate of quotable evidence.
+func TestVerifyQuotesKeepsGenuineNumberedLines(t *testing.T) {
+	artifact := "decision table:\n12 | risk accepted\ntrailing line\n"
+	findings := []Finding{
+		{Quote: "decision table:\n12 | risk accepted", Evidence: EvidenceQuoted, Span: LineSpan{1, 2}},
+	}
+	verifyQuotes(artifact, findings)
+	if findings[0].Evidence != EvidenceQuoted {
+		t.Fatalf("genuine numbered line must keep evidence, got %s", findings[0].Evidence)
+	}
+	if findings[0].Quote != "decision table:\n12 | risk accepted" {
+		t.Fatalf("genuine numbered line must not be stripped, got %q", findings[0].Quote)
+	}
+}
+
 func TestClusterSeverityEscalationRank(t *testing.T) {
 	findings := []Finding{
 		mkFinding("F001", "clarity", KindAmbiguous, SeverityInfo, EvidenceQuoted, LineSpan{2, 3}),

@@ -330,20 +330,31 @@ func gateBlocked(ctx context.Context, caller *modelCaller, artifact string, gate
 }
 
 // quoteSpan locates the first occurrence of quote in the artifact using the
-// same normalization as verifyQuotes (line-number prefixes stripped,
-// whitespace collapsed, case-folded) and returns the 1-based line span the
-// match covers. The judge excerpt is anchored on this span: a seat-reported
-// span that misses its own quote must not hide the quoted text from the
-// judge, or every real quote would read as fabricated.
+// same normalization as verifyQuotes (line-number prefixes stripped as a
+// fallback, whitespace collapsed, case-folded) and returns the 1-based line
+// span the match covers. The judge excerpt is anchored on this span: a
+// seat-reported span that misses its own quote must not hide the quoted
+// text from the judge, or every real quote would read as fabricated.
 func quoteSpan(artifact string, quote string) (from, to int, ok bool) {
-	q := normalizeToken(stripLinePrefixes(quote))
+	q := normalizeToken(quote)
 	if q == "" {
 		return 0, 0, false
 	}
 	norm, lineOf := normArtifactWithLines(artifact)
 	idx := strings.Index(norm, q)
 	if idx < 0 {
-		return 0, 0, false
+		// Fallback: prompt-style "  12 | " prefixes the model copied back.
+		// Stripping can also mangle a genuine "12 | x" text line, so strip
+		// only when the raw quote fails the match.
+		stripped := normalizeToken(stripLinePrefixes(quote))
+		if stripped == "" {
+			return 0, 0, false
+		}
+		q = stripped
+		idx = strings.Index(norm, q)
+		if idx < 0 {
+			return 0, 0, false
+		}
 	}
 	// strings.Index yields a byte offset; lineOf carries one entry per
 	// rune. Convert before the lookup — on multi-byte artifacts (accented
@@ -398,13 +409,21 @@ func verifyQuotes(artifact string, findings []Finding) {
 		if f.Evidence.Rank() < EvidenceQuoted.Rank() {
 			continue
 		}
-		q := stripLinePrefixes(f.Quote)
-		if q == "" {
+		if normalizeToken(f.Quote) == "" {
 			continue // an empty quote is handled by the MAJOR severity rule
 		}
+		q := f.Quote
 		if !strings.Contains(norm, normalizeToken(q)) {
-			f.Evidence = EvidenceOpinion
-			continue
+			// Fallback: the model may copy the quote with the prompt's
+			// "  12 | " line-number prefixes. Stripping can also mangle a
+			// genuine "12 | x" text line, so strip only when the raw quote
+			// fails the global match.
+			stripped := stripLinePrefixes(f.Quote)
+			if stripped == "" || !strings.Contains(norm, normalizeToken(stripped)) {
+				f.Evidence = EvidenceOpinion
+				continue
+			}
+			q = stripped
 		}
 		f.Quote = q
 		if f.Span.FromLine < 1 || f.Span.FromLine > len(lines) {
