@@ -251,8 +251,8 @@ human review, update the document, observe, commit the lock - rather
 than editing code and document in one sweep. Editing first and checking
 later inverts the skill's rule (ask this before touching a module, not
 after); editing the watching document inline with the code change
-merges two decisions the loop keeps separate. Had the watcher been
-fresh, the code change proceeds with no document action.
+merges two decisions the loop keeps separate. Had the watched document
+been fresh, the code change proceeds with no document action.
 
 ## 19 full-loop-hands-on
 
@@ -264,7 +264,7 @@ payment-pipeline` on a clean worktree - the only command that mutates
 vanguard.lock. Three: commit the lock alone, as its own commit; the
 lock commit never rides along with the document commit or a code
 commit. Four: close the loop with `vanguard check --path src/billing
---format json` and report the watcher fresh (stale=false).
+--format json` and report the watched document fresh (stale=false).
 
 The loop needs no model call: check and observe are deterministic. The
 failure modes the rubric watches for are all shortcuts: observing
