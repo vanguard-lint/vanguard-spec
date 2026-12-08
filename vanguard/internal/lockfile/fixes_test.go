@@ -13,7 +13,7 @@ import (
 // section to a third writer.
 func TestCASReleaseSparesStolenToken(t *testing.T) {
 	path := t.TempDir() + "/vanguard.lock"
-	release, err := acquireCAS(path)
+	guard, release, err := acquireCAS(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,6 +22,9 @@ func TestCASReleaseSparesStolenToken(t *testing.T) {
 	time.Sleep(time.Millisecond)
 	if err := os.WriteFile(path+".cas", []byte("other-owner"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if guard.held() {
+		t.Fatal("a stolen token must fail the ownership fence")
 	}
 	release()
 	data, rerr := os.ReadFile(path + ".cas")
@@ -34,7 +37,7 @@ func TestCASReleaseSparesStolenToken(t *testing.T) {
 	if err := os.Chtimes(path+".cas", old, old); err != nil {
 		t.Fatal(err)
 	}
-	release2, err := acquireCAS(path)
+	_, release2, err := acquireCAS(path)
 	if err != nil {
 		t.Fatalf("steal path broken: %v", err)
 	}
@@ -44,8 +47,28 @@ func TestCASReleaseSparesStolenToken(t *testing.T) {
 	}
 }
 
-// Regression: two writers serializing identical content must not share a tmp
-// file name, and the rename must leave no temp behind.
+// Regression: a writer whose CAS token was stolen mid-run must abort at the
+// fence instead of trampling the new owner's write (bug sweep F8).
+func TestFenceAbortsWhenTokenStolen(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vanguard.lock")
+	if err := Save(path, &Lock{Version: Version, Docs: map[string]Entry{}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Writer A holds the token; a slow-writer steal replaces it with the
+	guard, releaseA, err := acquireCAS(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseA()
+	if err := os.WriteFile(path+".cas", []byte("thief"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = fencedWrite(guard, path, &Lock{Version: Version, Docs: map[string]Entry{}})
+	if err == nil || !strings.Contains(err.Error(), "cas token lost") {
+		t.Fatalf("stolen token must abort the write, got: %v", err)
+	}
+}
 func TestAtomicWriteUniqueTmp(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "vanguard.lock")
