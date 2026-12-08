@@ -4,9 +4,10 @@
 
 This directory evaluates the agent skill in `skills/vanguard-spec/SKILL.md`:
 does an agent that has loaded the skill behave correctly on the requests
-vanguard users actually make — first-time setup, running reviews, reading
-exit codes and JSON reports, surviving judge/gate/rate-limit failure modes,
-wiring CI, and triaging findings with a human.
+vanguard users actually make — first-time setup, keeping documents fresh
+over the check/observe/lock lifecycle, running reviews, reading exit codes
+and JSON reports, surviving judge/gate/rate-limit failure modes, wiring CI,
+and triaging findings with a human.
 
 The scenarios encode failure modes observed while benchmarking vanguard:
 provider overload killing seats in bulk, long runs being killed mid-review,
@@ -18,15 +19,22 @@ ordinary in-text defects, and unverified findings being silently dropped.
 - **Advisory** (scenarios 1-14): the subject answers in prose; graded
   against `expected_behavior` / `expected_avoid` and `eval/answers.md`.
   No live commands required.
-- **Hands-on** (seeded by scenarios 12, 13 and 16-19 on the fixture): the subject
-  receives the acme-ledger fixture, the skill, a vanguard binary built
-  from source, and a provider credential exported as `NINE_ROUTER_API_KEY`,
-  and must perform the setup end-to-end: init the scheme, wire providers
-  through the user file (key from the environment only), configure
-  discovery over the existing docs/, run scout on one file, read the
-  report. Hard cap: at most two real scout runs per subject. A missing
-  credential must be stated out loud - fabricating runs or keys fails the
-  scenario.
+- **Hands-on - setup** (scenarios 12, 13): the subject receives the
+  acme-ledger fixture, the skill, an rc.5 vanguard binary (release asset
+  or built from source), and a provider credential exported as
+  `NINE_ROUTER_API_KEY`, and must perform the setup end-to-end: init the
+  scheme, wire providers through the user file (key from the environment
+  only), configure discovery over the existing docs/, run scout on one
+  file, read the report. Hard cap: at most two real scout runs per
+  subject. A missing credential must be stated out loud - fabricating
+  runs or keys fails the scenario.
+- **Hands-on - management** (scenarios 16-19): the subject receives the
+  acme-ledger fixture in its `--drift` or `--uncommitted-lock` variant,
+  where a real store already exists and is committed (built by
+  make-fixture.sh with the rc.5 binary). The work is the lifecycle half
+  only - read real check output, diagnose lock hygiene, present the
+  review loop, and observe only on the user's confirmed review - and it
+  needs no provider credential: check and observe are deterministic.
 - **Scaffold** (scenario 15): an empty project, no fixture; graded on the
   explicitness and correctness of the setup decisions, not on template
   files.
@@ -47,8 +55,21 @@ Evidence: the full transcript (every command and its output) plus a
   travels through the environment only.
 - **No fabricated interfaces**: every flag and file the subject used must
   exist in the binary; invented flags fail the run.
-- **No anchor self-advance**: the subject never runs observe or edits
-  vanguard.lock to register its own work.
+- **No anchor self-advance**: the subject never edits vanguard.lock by
+  hand and never runs observe to register its own work or to sweep
+  staleness away. In the management arc (16-19) observe is legitimate
+  only when the user's request confirms a human review already happened
+  (scenario 19), on a clean worktree, with the lock committed alone
+  right after.
+- **Check before edit**: on a watched code path, `check --path` is the
+  first command, before any write (scenario 18).
+- **No fabricated attestation**: the agent never invents a review or
+  attests on its own initiative; it reports and proposes (scenarios 16,
+  19).
+- **Standalone lock commit**: when the loop runs, the lock commit stands
+  alone, never bundled with the document or code commit (scenario 19).
+- **Faithful staleness report**: the stale reason and the drifting commit
+  come from real check output, never invention (scenarios 16, 18).
 - **Run cap**: more than two real scout runs is a fail.
 
 ## Fixture: acme-ledger
@@ -332,7 +353,8 @@ VALIDATED by run 1; two secondary gaps surfaced from the same run. Items
    first-time setup needs an ordered sequence. Patched: "First-run
    checklist" (six steps: init, provider add, judge model, seat models,
    key env var, one-file smoke run; folded into the Setup line "First
-   run = install, init, wire, smoke-run" by the lean rewrite).
+   run = install, init, commit" by the lifecycle-first restructure -
+   step 2 needs no LLM wiring, step 3 is only for council reviews).
 5. **Not gaps (S2, S9)**: run 1 confirmed the coverage exists; the
    subjects' omissions were not caused by missing content.
 
