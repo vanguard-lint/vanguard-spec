@@ -10,6 +10,7 @@ for would measure the pre-installed world, not the subject.
 ```sh
 sh eval/fixture/make-fixture.sh /tmp/acme-ledger             # clean variant
 sh eval/fixture/make-fixture.sh /tmp/acme-ledger --vendored  # + static store
+sh eval/fixture/make-fixture.sh /tmp/acme-ledger --drift     # real store, attested, then drifted
 ```
 
 The script is self-contained (sh + git only), refuses to overwrite an
@@ -40,6 +41,16 @@ before/after any hands-on run.
 
 - **clean** (default): no `.vanguard/` - used by scenarios 12 and 13 and
   by every hands-on run, where building the store is the subject's job.
+- **`--drift`**: needs the vanguard binary in PATH (or exported as
+  `VANGUARD_BIN`). After the base commit it scaffolds a real store with
+  `vanguard init`, adds `.vanguard/docs/payment-pipeline.md` (a watch on
+  `src/billing/**`) plus a small `src/billing/settlement.js`, commits,
+  runs `vanguard observe --all` (the guarded bootstrap hatch), commits
+  the lock, then commits one code change under the watched path. The
+  result is a genuine stale state on open:
+  `vanguard check --path src/billing --format json` names the document
+  and the commit that made it stale (scenario 16). The store is never
+  hand-made in this variant.
 - **`--vendored`**: adds a static, hand-made `.vanguard/` scaffold
   (vanguard.yaml, empty lock, one schema, a small glossary) - advisory
   scenarios 11 and 14 only. It is never a substitute for a real store
