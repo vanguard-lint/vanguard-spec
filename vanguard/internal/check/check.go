@@ -433,8 +433,11 @@ func (e *Engine) checkDoc(sel Selection) (*Result, error) {
 	return res, nil
 }
 
-// checkPath — reverse lookup: documents whose watch globs claim territory
-// under the path, reporting stale or unobserved matches only.
+// checkPath — reverse lookup: every document whose watch globs claim
+// territory under the path is reported. Stale, unobserved, and dirty
+// matches drive the exit bits; a fresh match is listed with status
+// fresh and contributes none, so "0 documents" can only mean "no
+// document claims this path" — never "claimants are all fresh".
 func (e *Engine) checkPath(sel Selection) (*Result, error) {
 	res := &Result{}
 	env := &Envelope{Mode: ModePath, Schema: SchemaVersion, Documents: []Document{}}
@@ -454,9 +457,6 @@ func (e *Engine) checkPath(sel Selection) (*Result, error) {
 		d, _ := e.evaluate(doc, sel)
 		var bitsDoc int
 		e.applyStructure(doc, &d, &bitsDoc)
-		if d.Status == StatusFresh && len(d.Violations) == 0 {
-			continue // fresh matches are omitted
-		}
 		if d.Status == StatusUnobserved {
 			d.Hints = append(d.Hints, "run a full vanguard check to see whether the whole lock is missing")
 		}
