@@ -97,7 +97,10 @@ the design canon stays authoritative.
   the design exit codes 0/3/4. Specified by [scout](design/scout.md),
   not by a package contract.
 - `internal/agentloop` — the tool-calling loop the scout seats run on:
-  sessions, streaming, retries, and the tool surface.
+  sessions, streaming, retries, and the tool surface. Session persistence
+  follows the deepseek-harness contract: appends must continue the stored
+  log contiguously and are rejected as a whole otherwise; nothing is
+  dropped by seq, and a header never materializes without events.
 
 ## Guarantees already guarded by tests
 
