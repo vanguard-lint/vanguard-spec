@@ -88,6 +88,57 @@ func TestAllSeatsFailedIsExecutionFailure(t *testing.T) {
 	}
 }
 
+// A partial council - some seats silenced by provider failures - must never
+// read as a clean full-council review: the report carries the degraded flag
+// and an errors line, with exit codes unchanged.
+func TestPartialCouncilMarksDegraded(t *testing.T) {
+	t.Setenv("SCOUT_TEST_KEY", "test-key")
+	baseURL := newMockLLM(t, func(system, user, model string) string {
+		// The word COMPREHENSION also appears in the shared output contract,
+		// so discriminate by the lens-unique rule id instead.
+		if strings.Contains(system, "CMPR-01") {
+			return `{"paraphrase":"It asks to deploy a service.","findings":[]}`
+		}
+		return "not json" // every other seat's answer fails to parse: seat silenced
+	})
+	dir := t.TempDir()
+	store := filepath.Join(dir, ".vanguard")
+	if err := os.MkdirAll(store, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(dir, "ok.md")
+	if err := os.WriteFile(artifact, []byte(artifactForReview), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := scoutTestConfig(baseURL)
+	cfg.defaults()
+	rep, _, err := Review(context.Background(), cfg, ReviewOptions{ArtifactPath: artifact, StoreDir: store})
+	if err != nil {
+		t.Fatalf("Review: %v", err)
+	}
+	if rep.ExecutionFailed {
+		t.Fatal("a responded seat must not be an execution failure")
+	}
+	if rep.SeatsResponded != 1 || rep.SeatsTotal != len(CouncilSeats) {
+		t.Fatalf("seats %d/%d", rep.SeatsResponded, rep.SeatsTotal)
+	}
+	if !rep.Degraded {
+		t.Fatalf("a partial council must set Degraded: %+v", rep)
+	}
+	found := false
+	for _, e := range rep.Errors {
+		if strings.Contains(e, "council degraded") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("degraded must be recorded in the errors: %v", rep.Errors)
+	}
+	if ExitCode(rep) != 0 {
+		t.Fatalf("degraded must not change the exit code, got %d", ExitCode(rep))
+	}
+}
+
 func TestMajorWithoutQuoteOrScenarioDowngraded(t *testing.T) {
 	answer := `{"findings":[
 		{"kind":"AMBIGUOUS","severity":"MAJOR","evidence":"quoted","from_line":1,"to_line":1,"quote":"x","rationale":"r"},

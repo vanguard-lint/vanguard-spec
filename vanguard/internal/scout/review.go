@@ -233,6 +233,14 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 		rep.ExecutionFailed = true
 		errs = append(errs, "no seat responded; findings are mechanical-only, cleanliness unproven")
 	}
+	// A partial council must never read as a clean full-council review:
+	// rate limits silence seats, and a run with 2 of 9 instances responding
+	// would otherwise exit with no marker at all.
+	if responded > 0 && responded < rep.SeatsTotal {
+		rep.Degraded = true
+		errs = append(errs, fmt.Sprintf("council degraded: %d of %d seat instances responded; the rest were silenced by provider failures",
+			responded, rep.SeatsTotal))
+	}
 
 	// Deterministic order: mechanical findings first, then seats in roster
 	// order, then by line — goroutine completion order must not leak into
