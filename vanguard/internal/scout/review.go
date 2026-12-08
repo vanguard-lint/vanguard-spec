@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ReviewOptions configures one scout run.
@@ -341,16 +342,24 @@ func quoteSpan(artifact string, quote string) (from, to int, ok bool) {
 	}
 	norm, lineOf := normArtifactWithLines(artifact)
 	idx := strings.Index(norm, q)
-	if idx < 0 || len(lineOf) < idx+len(q) {
+	if idx < 0 {
 		return 0, 0, false
 	}
-	return lineOf[idx], lineOf[idx+len(q)-1], true
+	// strings.Index yields a byte offset; lineOf carries one entry per
+	// rune. Convert before the lookup — on multi-byte artifacts (accented
+	// latin, CJK) a byte index maps to the wrong lines or misses entirely.
+	start := utf8.RuneCountInString(norm[:idx])
+	end := start + utf8.RuneCountInString(q)
+	if len(lineOf) < end {
+		return 0, 0, false
+	}
+	return lineOf[start], lineOf[end-1], true
 }
 
 // normArtifactWithLines applies the verifyQuotes normalization to the whole
-// artifact while tracking the 1-based source line of every byte of the
-// normalized string. Unlike normalizeToken the ends are not trimmed, so byte
-// offsets stay stable for the line mapping.
+// artifact while tracking the 1-based source line of every rune of the
+// normalized string. Unlike normalizeToken the ends are not trimmed, so
+// rune positions stay stable for the line mapping.
 func normArtifactWithLines(artifact string) (string, []int) {
 	var b strings.Builder
 	lastSpace := false
