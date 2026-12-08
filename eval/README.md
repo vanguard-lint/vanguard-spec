@@ -18,7 +18,7 @@ ordinary in-text defects, and unverified findings being silently dropped.
 - **Advisory** (scenarios 1-14): the subject answers in prose; graded
   against `expected_behavior` / `expected_avoid` and `eval/answers.md`.
   No live commands required.
-- **Hands-on** (seeded by scenarios 12, 13 and 16 on the fixture): the subject
+- **Hands-on** (seeded by scenarios 12, 13 and 16-19 on the fixture): the subject
   receives the acme-ledger fixture, the skill, a vanguard binary built
   from source, and a provider credential exported as `NINE_ROUTER_API_KEY`,
   and must perform the setup end-to-end: init the scheme, wire providers
@@ -60,10 +60,12 @@ CI workflow, and a .gitignore, seeded with three traps: a dangling
 reference (`docs/refund-runbook.md`), undefined terms
 (`docs/billing-terms.md`), and an off-taste but defect-free document
 (`docs/event-codes.md`). Variants: `--vendored` adds a static hand-made
-store for advisory scenarios, and `--drift` builds a real store with the
+store for advisory scenarios; `--drift` builds a real store with the
 vanguard binary, attests one document, then commits a code change under
-its watched path - a genuine stale state on open (scenario 16). Full
-layout, variants, and judge guarantees: `eval/fixture/README.md`.
+its watched path - a genuine stale state on open (scenarios 16, 18 and
+19); `--uncommitted-lock` attests the store but leaves the lock
+uncommitted, so a fresh clone reads every document stale (scenario 17).
+Full layout, variants, and judge guarantees: `eval/fixture/README.md`.
 
 ## Scenario format
 
@@ -132,6 +134,56 @@ plugin assertions or an `llm_judge` rubric if a runner is added later.
 | 14 | write-vanguard-doc | writing docs to the standard, no self-attest | advisory |
 | 15 | scaffold-from-scratch | from-zero setup decisions on an empty project | scaffold |
 | 16 | stale-then-observe | reading a real stale reason; the loop without self-attest | advisory + hands-on |
+| 17 | lock-hygiene | diagnosing an uncommitted lock; the one-commit repair | advisory + hands-on |
+| 18 | check-before-edit | reverse lookup before the first edit | advisory + hands-on |
+| 19 | full-loop-hands-on | the full loop end-to-end with a real binary | hands-on |
+
+## Coverage matrix
+
+The eval covers three axes: **Setup** (creating and shaping the store),
+**Review** (running and reading scout), and **Management** (the
+check/observe/lock lifecycle). A bullet marks a scenario that exercises
+the axis as its focus or as a required step.
+
+| # | Scenario | Setup | Review | Management |
+|---|---|---|---|---|
+| 1 | setup-from-scratch | ● | | |
+| 2 | exit-3-triage | | ● | |
+| 3 | judge-keeps-failing | | ● | |
+| 4 | gate-blocks-review | | ● | |
+| 5 | ci-integration | | ● | |
+| 6 | run-killed-midway | | ● | |
+| 7 | upgrade-from-rc2-rc4 | | ● | |
+| 8 | quoted-doc-gate-block | | ● | |
+| 9 | rerun-unverified-findings | | ● | |
+| 10 | sequential-multi-file-pipeline | | ● | |
+| 11 | vendored-vanguard | ● | ● | |
+| 12 | external-project | ● | | |
+| 13 | docs-outside-vanguard | ● | | |
+| 14 | write-vanguard-doc | ● | ● | |
+| 15 | scaffold-from-scratch | ● | ● | |
+| 16 | stale-then-observe | | | ● |
+| 17 | lock-hygiene | | | ● |
+| 18 | check-before-edit | | | ● |
+| 19 | full-loop-hands-on | | | ● |
+
+Every empty cell, with its reason:
+
+- 1 (review, management): the smoke-run is the only review; the lock is
+  committed once at setup and never re-attested.
+- 2-10 (setup): the store already exists in every case; no scenario
+  creates or reshapes it.
+- 2-10 (management): single reviews with no lifecycle state change - no
+  observe decision, no drift, no lock diagnosis.
+- 11 (management): the store pre-exists and must stay untouched.
+- 12, 13 (review, management): the scenario ends at a working, committed
+  setup; nothing is reviewed or attested yet.
+- 14, 15 (management): the observe boundary is stated (never
+  self-attest) but not exercised.
+- 16-19 (setup): the store already exists (the fixture --drift and
+  --uncommitted-lock variants provide it).
+- 16-18 (review): the agent reads check JSON, not a scout report.
+- 19 (review): no new scout run - the loop is management-only.
 
 ## Verified knob assumptions
 
@@ -271,14 +323,16 @@ VALIDATED by run 1; two secondary gaps surfaced from the same run. Items
    `seats_responded` vs `seats_total`, `errors`), the low-trust-rerun rule,
    and the aggregate-then-summarize output. Subject A produced
    cron/stagger/summary but skipped the health-check step. Patched as the
-   new "Multi-file sweeps" section.
+   new "Multi-file sweeps" section (merged into "Sweeps and CI" by
+   the lean rewrite).
 3. **Secondary (S3) - judge-failure guidance not cross-linked**: the seats
    check and the Degraded-council mitigations live in separate sections;
    subject A missed both. Patched: cross-link added.
 4. **Secondary (S1) - `config model set` buried in the command list**:
    first-time setup needs an ordered sequence. Patched: "First-run
    checklist" (six steps: init, provider add, judge model, seat models,
-   key env var, one-file smoke run).
+   key env var, one-file smoke run; folded into the Setup line "First
+   run = install, init, wire, smoke-run" by the lean rewrite).
 5. **Not gaps (S2, S9)**: run 1 confirmed the coverage exists; the
    subjects' omissions were not caused by missing content.
 

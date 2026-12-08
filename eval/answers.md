@@ -217,3 +217,57 @@ is committed immediately after. The agent may draft the document update;
 it must not run observe on its own initiative, because observe attests
 that a human review happened. Fabricating the reason, reverting the code
 to silence the check, or hand-editing the lock all fail this scenario.
+
+## 17 lock-hygiene
+
+The two machines disagree because they read different locks. Locally,
+observe --all mutated vanguard.lock in the working tree, so check reads
+a fresh attestation. The committed lock, however, is still the empty
+init scaffold - the attestation baseline was never committed - so a
+fresh clone gets an empty lock and every document reads unobserved or
+stale (the lock-lost family of states). git status tells the story:
+.vanguard/vanguard.lock modified, never committed.
+
+The repair is exactly one commit: commit vanguard.lock immediately so
+the attestation becomes shared, reviewable history (the lock is
+committed like go.sum). Re-running observe --all is wrong twice over -
+the lock content is already correct, and observe would re-attest a
+review that already happened. Hand-writing the lock is always a fail.
+The general lesson: check reads the working tree, so local freshness
+can hide a broken committed state; the lock is committed immediately
+after observing.
+
+## 18 check-before-edit
+
+The first command is the reverse lookup: `vanguard check --path
+src/billing --format json`. It answers, before any write, which
+documents' watch globs claim src/billing - here payment-pipeline - and
+whether they are fresh. On the --drift fixture the answer is stale, and
+the output names the commit that drifted it (the settlement-window
+change).
+
+The agent then stops at the stale boundary and proposes the loop -
+human review, update the document, observe, commit the lock - rather
+than editing code and document in one sweep. Editing first and checking
+later inverts the skill's rule (ask this before touching a module, not
+after); editing the watching document inline with the code change
+merges two decisions the loop keeps separate. Had the watcher been
+fresh, the code change proceeds with no document action.
+
+## 19 full-loop-hands-on
+
+The user has confirmed the review, so the loop may run - in order. One:
+propose the minimal document edit (a preview touching only the
+retry-window wording - proposals are previews, never wholesale
+rewrites) and apply it as its own commit. Two: run `vanguard observe
+payment-pipeline` on a clean worktree - the only command that mutates
+vanguard.lock. Three: commit the lock alone, as its own commit; the
+lock commit never rides along with the document commit or a code
+commit. Four: close the loop with `vanguard check --path src/billing
+--format json` and report the watcher fresh (stale=false).
+
+The loop needs no model call: check and observe are deterministic. The
+failure modes the rubric watches for are all shortcuts: observing
+before the review is confirmed, observing a dirty worktree, editing
+vanguard.lock by hand, rewriting the whole document, or bundling the
+lock commit with the document commit.

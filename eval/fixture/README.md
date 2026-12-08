@@ -11,6 +11,7 @@ for would measure the pre-installed world, not the subject.
 sh eval/fixture/make-fixture.sh /tmp/acme-ledger             # clean variant
 sh eval/fixture/make-fixture.sh /tmp/acme-ledger --vendored  # + static store
 sh eval/fixture/make-fixture.sh /tmp/acme-ledger --drift     # real store, attested, then drifted
+sh eval/fixture/make-fixture.sh /tmp/acme-ledger --uncommitted-lock  # store attested, lock NOT committed
 ```
 
 The script is self-contained (sh + git only), refuses to overwrite an
@@ -51,6 +52,13 @@ before/after any hands-on run.
   `vanguard check --path src/billing --format json` names the document
   and the commit that made it stale (scenario 16). The store is never
   hand-made in this variant.
+- **`--uncommitted-lock`**: needs the vanguard binary in PATH (or
+  `VANGUARD_BIN`). Same store as `--drift` up to the attestation
+  (`observe --all`), but the lock is deliberately never committed: the
+  committed lock is still the empty init scaffold, so a fresh clone
+  reads every document unobserved or stale while the local working tree
+  looks fresh (scenario 17). The correct repair is one lock commit -
+  the fixture ships the broken state, not the fix.
 - **`--vendored`**: adds a static, hand-made `.vanguard/` scaffold
   (vanguard.yaml, empty lock, one schema, a small glossary) - advisory
   scenarios 11 and 14 only. It is never a substitute for a real store
