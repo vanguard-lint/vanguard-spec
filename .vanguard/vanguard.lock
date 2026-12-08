@@ -16,9 +16,9 @@
       "content_hash": "sha256:9c507f05e148df19b5264fb537dba61549913eae807c117668d5dceeeb0ebc97"
     },
     "command-surface": {
-      "anchor": "ca8c1eb09c8e535da8a9f426a6b792406cd73345",
-      "observed_at": "2026-12-08T09:23:36Z",
-      "scope_tree_hash": "sha256v2:900cc438c67c70d174593da2d67a43f356a12ad71c9dad3dd203b97d6cc64fb4",
+      "anchor": "01ac0cc3d89060c9d748d1868381217c2b8a74f1",
+      "observed_at": "2026-12-08T12:10:36Z",
+      "scope_tree_hash": "sha256v2:a931fbca8f3caef8e155aab842457e4de3f5654b15b81ecaad06efa73c06b35b",
       "scope_file_count": 3,
       "content_hash": "sha256:8ae19b5ae7a1440c3dfc7c957494f396acb476580b6aecdee387329e66a8e4da"
     },
@@ -129,10 +129,10 @@
       "content_hash": "sha256:427a3106063f2054c6dfc2c0bfaa315471f2f4fe793813c4301d33ef91c5d90e"
     },
     "scout": {
-      "anchor": "22fd58d3d5e098a23c306d91ea3007ba01f970b9",
-      "observed_at": "2026-12-08T10:27:23Z",
-      "scope_tree_hash": "sha256v2:aced45d6cf6819e4971fe01b0af717d0f0425b550a643d1aedbdfee5ee533c19",
-      "scope_file_count": 25,
+      "anchor": "01ac0cc3d89060c9d748d1868381217c2b8a74f1",
+      "observed_at": "2026-12-08T12:10:36Z",
+      "scope_tree_hash": "sha256v2:2e3ebdd72b4a12fb72ba20a732d11de2df57c9088870bc0cbbe47a47a9b2d367",
+      "scope_file_count": 26,
       "content_hash": "sha256:4ce9a86ae91a780111393eb4a7ad56648af04376174f67d34aa898eae2a9e2f6"
     },
     "security": {
@@ -157,10 +157,10 @@
       "content_hash": "sha256:0ac81bda39bfc23c2af9b663b49d5ce28618be2a290a9aaf2bb18825023ff0cb"
     },
     "vanguard-engine": {
-      "anchor": "4191abc2d6241a4660273ce4cfab54cf51a01abb",
-      "observed_at": "2026-12-08T10:38:51Z",
-      "scope_tree_hash": "sha256v2:1c2e6f558fa05113a53f5994a62ebd559e72566c781d3d42fa8186ff3e9494b1",
-      "scope_file_count": 84,
+      "anchor": "01ac0cc3d89060c9d748d1868381217c2b8a74f1",
+      "observed_at": "2026-12-08T12:10:37Z",
+      "scope_tree_hash": "sha256v2:fce575e94e1866f9f01a3b0700b1283e27c4ca21599bfa056246ba148c23149d",
+      "scope_file_count": 86,
       "content_hash": "sha256:5d6b67d0c47a8124d9c68381848b84bced997377e4ec42f8fbcf9da933d64029"
     }
   }
