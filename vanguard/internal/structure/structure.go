@@ -138,6 +138,19 @@ func Validate(file string, body []byte, prof *Profile, format string) []Violatio
 	fenced := make([]bool, len(lines))
 	inFence := false
 	marker := ""
+	// Frontmatter is metadata, not the document's voice: a closed "---"
+	// block at the top is skipped like a fence, so a YAML comment
+	// ("## Overview") can never count as a real section (bug sweep F4:
+	// required_sections passed on a frontmatter comment).
+	frontEnd := -1
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		for k := 1; k < len(lines); k++ {
+			if strings.TrimSpace(lines[k]) == "---" {
+				frontEnd = k
+				break
+			}
+		}
+	}
 	type heading struct {
 		title string
 		line  int
@@ -146,6 +159,10 @@ func Validate(file string, body []byte, prof *Profile, format string) []Violatio
 	first := map[string]int{}
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		if frontEnd >= 0 && i <= frontEnd {
+			fenced[i] = true
+			continue
+		}
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			m := trimmed[:3]
 			if !inFence {
