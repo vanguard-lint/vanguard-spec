@@ -265,6 +265,10 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	caller.closeVerdicts(ctx, clean, clusters, final)
 	rep.Clusters = clusters
 	rep.OpenMajor = openMajorCount(clusters)
+	// A judge failure that survived the sweep must surface: without the
+	// record, an unverified cluster is indistinguishable from one the
+	// judge simply has not reached yet (design §error-cases 6).
+	errs = append(errs, survivingJudgeFailures(clusters)...)
 
 	rep.Errors = errs
 	rep.Usage = usage
