@@ -31,10 +31,11 @@ package is wiring only.
   the target root: absolute paths must land inside it, `..` segments
   rejected; reports whether the path is a directory [main.go:resolvePathArg].
 - `vanguard scout <file>` — council review of one markdown file; never
-  edits artifacts. Flags `--format` (text|json) and `--output`; exits
-  0 clean, 3 on open MAJOR clusters, 4 when the council could not run
-  (config incomplete, artifact unreadable) — never a generic cobra
-  exit 1 [scout.go:scoutCmd].
+  edits artifacts. Flags `--format` (text|json), `--output`, and the
+  opt-in `--log <path>` (`-` = stderr) writing the raw JSON-lines run
+  log without changing any verdict; exits 0 clean, 3 on open MAJOR
+  clusters, 4 when the council could not run (config incomplete,
+  artifact unreadable) — never a generic cobra exit 1 [scout.go:scoutCmd].
 - `vanguard scout config` — manages scout wiring: `provider add|list|remove`
   (API keys stay in env vars), `model set|add|clear` (seats and the judge),
   and `migrate` (one-time move of LLM wiring to ~/.vanguard/scout.yaml)
