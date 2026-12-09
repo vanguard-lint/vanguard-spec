@@ -40,6 +40,11 @@ package is wiring only.
   (API keys stay in env vars), `model set|add|clear` (seats and the judge),
   and `migrate` (one-time move of LLM wiring to ~/.vanguard/scout.yaml)
   [scout.go:scoutConfigCmd].
+- `cmd/probe` — a standalone diagnostic binary, outside the cobra CLI and
+  not part of the released command surface: drives the real streamer loop
+  or a raw SSE read against `PROBE_ENDPOINT` (endpoint and key from the
+  environment, never the source tree), printing per-chunk timing and
+  finish state [probe/main.go:main].
 
 ## Invariants
 
