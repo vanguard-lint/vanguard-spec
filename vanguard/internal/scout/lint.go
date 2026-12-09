@@ -59,6 +59,13 @@ var secretPatterns = []struct {
 // dashes (an encrypted key's "DEK-Info: ...") cannot break the match.
 var keyBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`)
 
+// openKeyBlockRe catches a BEGIN header with no END behind it — truncated
+// JSON or tool output cut mid-block. Everything from the surviving header
+// to the end of the text is treated as key body and masked (fail closed);
+// it only ever fires after keyBlockRe, so a complete block never leaves a
+// BEGIN behind.
+var openKeyBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*`)
+
 // maskKeyBlocks replaces every key block (raw multiline or inline) with a
 // redaction marker and reports one hit per block. The replacement keeps the
 // block's newlines so downstream line numbers (findings, lint hits, fix
@@ -75,6 +82,17 @@ func maskKeyBlocks(s string) (string, []LintHit) {
 	out := keyBlockRe.ReplaceAllStringFunc(s, func(m string) string {
 		return "[REDACTED:private_key_block]" + strings.Repeat("\n", strings.Count(m, "\n"))
 	})
+	// A BEGIN that survived has no END behind it (truncated JSON, tool
+	// output cut mid-block): fail closed — everything from the header is
+	// key body. Newline counts survive so line numbers stay aligned.
+	if loc := openKeyBlockRe.FindStringIndex(out); loc != nil {
+		hits = append(hits, LintHit{Gate: CheckSecrets, Line: 1 + strings.Count(out[:loc[0]], "\n"),
+			Rule: "private_key_block", Severity: SeverityInfo,
+			Detail: "unterminated key block redacted before model calls"})
+		out = openKeyBlockRe.ReplaceAllStringFunc(out, func(m string) string {
+			return "[REDACTED:private_key_block]" + strings.Repeat("\n", strings.Count(m, "\n"))
+		})
+	}
 	return out, hits
 }
 

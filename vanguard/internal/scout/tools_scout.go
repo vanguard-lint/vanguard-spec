@@ -53,7 +53,9 @@ var sensitiveExts = map[string]bool{
 
 // sensitivePaths are files whose PATH matters, not just the name: git's
 // config can carry credentials in remote URLs, terraform state carries
-// everything, and backup state files are state files too.
+// everything, and backup state files are state files too. The map keys are
+// suffix-matched so a submodule's or nested checkout's git config is caught
+// as well as the root one.
 var sensitivePaths = map[string]bool{
 	".git/config":         true,
 	".git/gitcredentials": true,
@@ -63,7 +65,12 @@ var sensitivePaths = map[string]bool{
 // (env files, private keys, known credential stores).
 func isSensitivePath(rel string) bool {
 	rel = filepath.ToSlash(strings.ToLower(rel))
-	if sensitivePaths[rel] || strings.HasSuffix(rel, ".tfstate.backup") {
+	for p := range sensitivePaths {
+		if rel == p || strings.HasSuffix(rel, "/"+p) {
+			return true
+		}
+	}
+	if strings.HasSuffix(rel, ".tfstate.backup") {
 		return true
 	}
 	for _, p := range strings.Split(rel, "/") {
@@ -249,7 +256,6 @@ func (t readFileTool) Execute(_ context.Context, args json.RawMessage) (string, 
 	}
 	truncatedAt := 0
 	if len(data) > maxReadFileBytes {
-		cut := len(data)
 		data = data[:maxReadFileBytes]
 		// Trim back to a rune boundary so a mid-rune cut does not fail the
 		// UTF-8 check below (the file itself may be perfectly valid). Only
@@ -266,7 +272,7 @@ func (t readFileTool) Execute(_ context.Context, args json.RawMessage) (string, 
 		if !utf8.Valid(data) {
 			return "", fmt.Errorf("%s is not valid UTF-8 text", in.Path)
 		}
-		truncatedAt = cut
+		truncatedAt = maxReadFileBytes
 	}
 	if !utf8Valid(data) {
 		return "", fmt.Errorf("%s is not valid UTF-8 text", in.Path)

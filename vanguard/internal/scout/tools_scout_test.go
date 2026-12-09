@@ -269,3 +269,17 @@ func TestReadFileTruncationNotice(t *testing.T) {
 		t.Fatalf("truncation must be reported: %q", out[len(out)-120:])
 	}
 }
+
+// Git config is credential material at ANY depth: a submodule's or nested
+// checkout's .git/config carries the same remote-URL tokens as the root
+// one.
+func TestSensitivePathGitConfigAtDepth(t *testing.T) {
+	for _, p := range []string{"sub/.git/config", "vendor/pkg/.git/config", ".git/gitcredentials"} {
+		if !isSensitivePath(p) {
+			t.Fatalf("%q must be sensitive", p)
+		}
+	}
+	if isSensitivePath("docs/advanced/git/config-notes.md") {
+		t.Fatal("prose directories must stay readable")
+	}
+}

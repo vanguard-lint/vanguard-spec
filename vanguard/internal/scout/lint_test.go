@@ -253,3 +253,31 @@ func TestMaskKeyBlocksPreservesLineNumbers(t *testing.T) {
 		t.Fatalf("identical blocks need distinct hit lines, got %+v", hits3)
 	}
 }
+
+// A BEGIN header with no END behind it (truncated JSON, tool output cut
+// mid-block) must fail closed: everything from the surviving header is key
+// body, not just the header line. Newline counts survive so line numbers
+// stay aligned.
+func TestMaskKeyBlocksUnterminated(t *testing.T) {
+	begin := "-----BEGIN " + "RSA PRIVATE KEY-----"
+	truncated := "prefix\n" + begin + "\nMIIEpAIBAAKCAQEA7v\nline3\nline4\n"
+	out, hits := maskKeyBlocks(truncated)
+	if !strings.Contains(out, "[REDACTED:private_key_block]") {
+		t.Fatalf("unterminated block must be masked, got %q", out)
+	}
+	if strings.Contains(out, "MIIEpAIBAAKCAQEA7v") {
+		t.Fatalf("body after a lone BEGIN must not survive, got %q", out)
+	}
+	if strings.Contains(out, "line3") || strings.Contains(out, "line4") {
+		t.Fatalf("masking must extend to end of text, got %q", out)
+	}
+	if strings.Contains(out, "prefix") == false {
+		t.Fatal("text before the block must survive")
+	}
+	if strings.Count(out, "\n") != strings.Count(truncated, "\n") {
+		t.Fatalf("newline count must be preserved, got %q", out)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("one hit for the unterminated block, got %+v", hits)
+	}
+}
