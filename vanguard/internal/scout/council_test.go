@@ -451,14 +451,14 @@ func TestClusterSpanWidthCap(t *testing.T) {
 		t.Fatalf("a union past the cap must not merge, got %+v", split)
 	}
 
-	// Contained evidence joins a wide cluster: it grows nothing.
+	// Contained evidence joins a within-cap cluster: it grows nothing.
 	contained := []Finding{
-		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, maxClusterSpan + 10}),
+		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, 60}),
 		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{5, 6}),
 	}
 	kept := clusterFindings(contained)
-	if len(kept) != 1 || len(kept[0].Members) != 2 || kept[0].Span.ToLine != maxClusterSpan+10 {
-		t.Fatalf("a nested finding must join the wide cluster, got %+v", kept)
+	if len(kept) != 1 || len(kept[0].Members) != 2 || kept[0].Span.ToLine != 60 {
+		t.Fatalf("a nested finding must join a within-cap cluster, got %+v", kept)
 	}
 
 	// Expanding evidence does not: the union would blow past the cap.
@@ -469,5 +469,46 @@ func TestClusterSpanWidthCap(t *testing.T) {
 	solo := clusterFindings(growing)
 	if len(solo) != 2 {
 		t.Fatalf("a growth past the cap must not merge, got %+v", solo)
+	}
+
+	// A cluster already past the cap stays alone even for nested
+	// evidence: containment into a giant cluster would resurrect the
+	// swallowing the cap exists to prevent.
+	swallow := []Finding{
+		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, 2000}),
+		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{5, 6}),
+	}
+	split2 := clusterFindings(swallow)
+	if len(split2) != 2 {
+		t.Fatalf("a giant cluster must not absorb nested findings, got %+v", split2)
+	}
+}
+
+// severityMech must not depend on sort order: a mechanical member arriving
+// after an equal-severity seat member co-owns the severity.
+func TestSeverityMechEqualSeverityOrderIndependent(t *testing.T) {
+	seatFirst := []Finding{
+		mkFinding("F001", "implementer", KindPhantomRef, SeverityMajor, EvidenceQuoted, LineSpan{1, 2}),
+		mkFinding("F002", "refs", KindPhantomRef, SeverityMajor, EvidenceMechanical, LineSpan{1, 2}),
+	}
+	cl := clusterFindings(seatFirst)
+	if len(cl) != 1 || !cl[0].severityMech {
+		t.Fatalf("mechanical member with equal severity must co-own it, got %+v", cl)
+	}
+	mechFirst := []Finding{
+		mkFinding("F001", "refs", KindPhantomRef, SeverityMajor, EvidenceMechanical, LineSpan{1, 2}),
+		mkFinding("F002", "implementer", KindPhantomRef, SeverityMajor, EvidenceQuoted, LineSpan{1, 2}),
+	}
+	cl2 := clusterFindings(mechFirst)
+	if len(cl2) != 1 || !cl2[0].severityMech {
+		t.Fatalf("mechanical member that set the severity must own it, got %+v", cl2)
+	}
+	seatHigher := []Finding{
+		mkFinding("F001", "refs", KindPhantomRef, SeverityMinor, EvidenceMechanical, LineSpan{1, 2}),
+		mkFinding("F002", "implementer", KindPhantomRef, SeverityMajor, EvidenceQuoted, LineSpan{1, 2}),
+	}
+	cl3 := clusterFindings(seatHigher)
+	if len(cl3) != 1 || cl3[0].severityMech {
+		t.Fatalf("seat MAJOR must own the severity over mechanical MINOR, got %+v", cl3)
 	}
 }

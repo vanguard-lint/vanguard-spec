@@ -38,9 +38,10 @@ func clusterFindings(findings []Finding) []Cluster {
 			// Span-width cap: a wide-span finding must not absorb every
 			// narrow one of its kind into a single cluster — the union
 			// stays a reviewable excerpt, or the finding clusters alone.
-			// A finding fully inside the cluster's span still joins: it
-			// grows nothing, so the two-seat corroboration rule survives
-			// for nested evidence.
+			// A finding fully inside the cluster's span still joins, but
+			// only while the CLUSTER itself is within the cap: a giant
+			// cluster keeps itself alone, or containment would resurrect
+			// exactly the swallowing the cap exists to prevent.
 			u := c.Span
 			if f.Span.FromLine < u.FromLine {
 				u.FromLine = f.Span.FromLine
@@ -49,13 +50,15 @@ func clusterFindings(findings []Finding) []Cluster {
 				u.ToLine = f.Span.ToLine
 			}
 			grows := f.Span.FromLine < c.Span.FromLine || f.Span.ToLine > c.Span.ToLine
-			if u.ToLine-u.FromLine+1 > maxClusterSpan && grows {
+			clusterWidth := c.Span.ToLine - c.Span.FromLine + 1
+			if u.ToLine-u.FromLine+1 > maxClusterSpan && (grows || clusterWidth > maxClusterSpan) {
 				continue
 			}
 			c.Members = append(c.Members, f.ID)
 			if !containsSeat(c.Seats, f.Seat) {
 				c.Seats = append(c.Seats, f.Seat)
 			}
+			mech := f.Evidence.Rank() >= EvidenceMechanical.Rank()
 			if severityRank[f.Severity] > severityRank[c.Severity] {
 				c.Severity = f.Severity
 				// Quote/rationale must come from the member that sets
@@ -66,7 +69,11 @@ func clusterFindings(findings []Finding) []Cluster {
 				// mechanical evidence may self-confirm only then (a
 				// disclaimed MINOR riding a seat's MAJOR must not turn
 				// the cluster into a mechanical CONFIRMED blocker).
-				c.severityMech = f.Evidence.Rank() >= EvidenceMechanical.Rank()
+				c.severityMech = mech
+			} else if severityRank[f.Severity] == severityRank[c.Severity] && mech {
+				// Equal severity: the mechanical member co-owns the
+				// severity regardless of sort order.
+				c.severityMech = true
 			}
 			if f.Evidence.Rank() > c.Evidence.Rank() {
 				// Evidence rank alone must not steal the quote/rationale:
