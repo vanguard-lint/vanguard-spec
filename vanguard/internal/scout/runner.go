@@ -34,6 +34,9 @@ type modelCaller struct {
 	// sweepDelay is how long the judge failure sweep waits before its
 	// single retry pass; tests shorten it.
 	sweepDelay time.Duration
+	// log is the optional raw process trace (design §Output: Run log);
+	// nil = off. Events never change any decision.
+	log *RunLog
 }
 
 // judgeSweepDelay is the cool-down before the sweep retries clusters whose
@@ -51,7 +54,7 @@ func newModelCaller(cfg *Config, tools *agentloop.ToolRegistry, usage *UsageTota
 // (per-seat registries keep propose_fix attributed to the proposing seat)
 // while sharing config and the single accounting sink.
 func (c *modelCaller) withTools(tools *agentloop.ToolRegistry) *modelCaller {
-	return &modelCaller{cfg: c.cfg, tools: tools, st: c.st, judgeLens: c.judgeLens, sweepDelay: c.sweepDelay}
+	return &modelCaller{cfg: c.cfg, tools: tools, st: c.st, judgeLens: c.judgeLens, sweepDelay: c.sweepDelay, log: c.log}
 }
 
 // addUsage accounts one call under the sink lock, per tag (seat/probe/judge).
@@ -142,7 +145,7 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 		if attempt > 0 {
 			attemptUser = user + repairContext(lastErr)
 		}
-		answer, err := c.oneTurn(ctx, ref, prov, key, system, attemptUser, sessionID, sessionTag)
+		answer, err := c.oneTurn(ctx, ref, prov, key, system, attemptUser, sessionID, sessionTag, seq, attempt)
 		if err == nil && validate != nil {
 			if verr := validate(answer); verr != nil {
 				err = &validateAnswerErr{msg: verr.Error()}
@@ -345,7 +348,11 @@ func repairContext(err error) string {
 
 // oneTurn executes exactly one RunTurn against the provider and returns the
 // answer text; usage is accounted even on failure paths that received tokens.
-func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderConfig, key, system, user, sessionID, tag string) (string, error) {
+// The attempt is logged to the run trace before and after the turn (design
+// §Output: Run log).
+func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderConfig, key, system, user, sessionID, tag string, seq, attempt int) (string, error) {
+	c.log.Call(seq, attempt, tag, ref.Model, system, user)
+	start := time.Now()
 	stream := agentloop.NewOpenAICompatStreamer(prov.BaseURL, key, ref.Model)
 	store := agentloop.NewMemorySessionStore()
 
@@ -386,23 +393,30 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 		SystemPrompt: system,
 		Prompt:       user,
 	})
+	var in, out int64
 	if result != nil {
 		// Account first: a failed turn (rate limit, mid-stream abort) still
 		// consumed tokens — executeTurn reports the running totals on its
 		// error paths, and skipping them silently skewed the per-seat report.
-		c.addUsage(tag, int64(result.Usage.InputTokens), int64(result.Usage.OutputTokens))
+		in = int64(result.Usage.InputTokens)
+		out = int64(result.Usage.OutputTokens)
+		c.addUsage(tag, in, out)
 	}
-	if err != nil {
-		return "", fmt.Errorf("model call %s: %w", ref.String(), err)
+	answer := ""
+	var terr error
+	switch {
+	case err != nil:
+		terr = fmt.Errorf("model call %s: %w", ref.String(), err)
+	case result == nil:
+		terr = fmt.Errorf("model call %s returned no result", ref.String())
+	default:
+		answer = strings.TrimSpace(result.Answer)
+		if answer == "" {
+			terr = &emptyAnswerErr{ref: ref.String()}
+		}
 	}
-	if result == nil {
-		return "", fmt.Errorf("model call %s returned no result", ref.String())
-	}
-	answer := strings.TrimSpace(result.Answer)
-	if answer == "" {
-		return "", &emptyAnswerErr{ref: ref.String()}
-	}
-	return answer, nil
+	c.log.Result(seq, attempt, tag, ref.Model, answer, terr, time.Since(start), in, out)
+	return answer, terr
 }
 
 // runSeat invokes one seat instance (a seat role staffed by the given

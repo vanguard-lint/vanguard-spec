@@ -3,6 +3,7 @@ package scout
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,9 @@ import (
 type ReviewOptions struct {
 	ArtifactPath string
 	StoreDir     string // .vanguard directory
+	// RunLog optionally receives the raw process trace as JSON lines
+	// (design §Output: Run log); nil = off. It never changes a verdict.
+	RunLog io.Writer
 }
 
 // Review runs the full pipeline: secret redaction, mechanical findings,
@@ -92,7 +96,10 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	// Seats: every file gets the full council, run concurrently (bounded),
 	// each with its own tool registry so propose_fix carries the proposing
 	// seat.
+	rl := NewRunLog(opts.RunLog)
+	rl.RunStart(opts.ArtifactPath, lineCount, seatNames())
 	caller := newModelCaller(cfg, nil, &usage, &errs)
+	caller.log = rl
 	ws := &workspaceTools{root: root, lint: lint, refs: refs, artifact: clean, proposals: proposals}
 
 	roster := CouncilSeats

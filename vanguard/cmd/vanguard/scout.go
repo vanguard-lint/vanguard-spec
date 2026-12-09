@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"sort"
@@ -20,13 +21,14 @@ func scoutCmd() *cobra.Command {
 	var (
 		format string
 		output string
+		logPth string
 	)
 	cmd := &cobra.Command{
 		Use:   "scout <file>",
 		Short: "council review for a markdown file (never edits artifacts)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := runScoutReview(format, output, args[0]); err != nil {
+			if err := runScoutReview(format, output, logPth, args[0]); err != nil {
 				// The design contract: a council that could not run — config
 				// incomplete, artifact unreadable, engine failure — is never
 				// a generic cobra error (exit 1). It fails closed with the
@@ -39,6 +41,7 @@ func scoutCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&format, "format", "f", "text", "output format: text|json")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write the JSON report to a file")
+	cmd.Flags().StringVar(&logPth, "log", "", "write a raw JSON-lines run log to this path (- = stderr)")
 	cmd.AddCommand(scoutConfigCmd())
 	return cmd
 }
@@ -46,7 +49,7 @@ func scoutCmd() *cobra.Command {
 // runScoutReview is the scout review pipeline: resolve the store, load the
 // wiring, run the council, emit the report. Every error returned from here
 // maps to the execution-or-configuration exit code 4.
-func runScoutReview(format, output, artifact string) error {
+func runScoutReview(format, output, logPath, artifact string) error {
 	store, err := findStore()
 	if err != nil {
 		return err
@@ -55,9 +58,27 @@ func runScoutReview(format, output, artifact string) error {
 	if err != nil {
 		return err
 	}
+	// The run log is opt-in (design §Output: Run log): "-" tails it on
+	// stderr, a path writes a JSON-lines file. A log carries the sanitized
+	// artifact and raw answers, so it is the caller's file to keep out of
+	// git.
+	var runLog io.Writer
+	switch logPath {
+	case "":
+	case "-":
+		runLog = os.Stderr
+	default:
+		f, ferr := os.Create(logPath)
+		if ferr != nil {
+			return fmt.Errorf("open run log: %w", ferr)
+		}
+		defer f.Close()
+		runLog = f
+	}
 	rep, proposals, err := scout.Review(context.Background(), cfg, scout.ReviewOptions{
 		ArtifactPath: artifact,
 		StoreDir:     store,
+		RunLog:       runLog,
 	})
 	if err != nil {
 		return err
