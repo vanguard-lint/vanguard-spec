@@ -61,9 +61,16 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	mech := []Finding{}
 	for _, r := range refs.Unresolved {
 		if r.Type == "path" {
+			severity := SeverityMajor
+			if r.Disclaimed {
+				// A disclaimer phrase on the line keeps the finding visible
+				// but can never drive exit 3 — a phrase match must not
+				// decide a blocker in either direction.
+				severity = SeverityMinor
+			}
 			mech = append(mech, Finding{
 				Seat: "refs",
-				Kind: KindPhantomRef, Severity: SeverityMajor, Evidence: EvidenceMechanical,
+				Kind: KindPhantomRef, Severity: severity, Evidence: EvidenceMechanical,
 				Span: LineSpan{FromLine: r.Line, ToLine: r.Line}, Quote: r.Value,
 				Rationale: "reference does not resolve: " + r.Reason,
 			})
@@ -418,54 +425,66 @@ func verifyQuotes(artifact string, findings []Finding) {
 	lines := strings.Split(artifact, "\n")
 	for i := range findings {
 		f := &findings[i]
-		if f.Evidence.Rank() < EvidenceQuoted.Rank() {
-			continue
-		}
-		if normalizeToken(f.Quote) == "" {
-			continue // an empty quote is handled by the MAJOR severity rule
-		}
-		q := f.Quote
-		if !strings.Contains(norm, normalizeToken(q)) {
-			// Fallback: the model may copy the quote with the prompt's
-			// "  12 | " line-number prefixes. Stripping can also mangle a
-			// genuine "12 | x" text line, so strip only when the raw quote
-			// fails the global match.
-			stripped := stripLinePrefixes(f.Quote)
-			if stripped == "" || !strings.Contains(norm, normalizeToken(stripped)) {
-				f.Evidence = EvidenceOpinion
-				continue
-			}
-			q = stripped
-		}
-		f.Quote = q
-		if f.Span.FromLine < 1 || f.Span.FromLine > len(lines) {
-			continue // unplaced span: the global match above stands
-		}
-		to := f.Span.ToLine
-		if to > len(lines) {
-			to = len(lines)
-		}
-		window := normalizeToken(strings.Join(lines[f.Span.FromLine-1:to], " "))
-		if !strings.Contains(window, normalizeToken(q)) {
-			// Real text, wrong location: re-place the span by sliding a
-			// same-size window around the claimed one (LLM off-by-one is
-			// common); only downgrade to opinion when nothing nearby holds
-			// the quote.
-			if !relocateSpan(lines, f, q) {
-				f.Evidence = EvidenceOpinion // real text, wrong location
-			}
-		}
-		// Opinion-grade evidence cannot carry MAJOR: cap before clustering
-		// (rc.9 red-team: a MAJOR/opinion finding merged with an INFO/quoted
-		// member produced a MAJOR/quoted cluster).
+		verifyOneQuote(norm, lines, f)
+		// Opinion-grade evidence cannot carry MAJOR: cap before clustering.
+		// Applied to EVERY finding — the helper returns early on several
+		// paths (self-declared low evidence, ghost quotes) and those are
+		// exactly the ones a MAJOR/opinion could ride into a cluster with an
+		// INFO/quoted member (rc.9 red-team scenario).
 		if f.Severity == SeverityMajor && f.Evidence.Rank() < EvidenceQuoted.Rank() {
 			f.Severity = SeverityMinor
 		}
 	}
 }
 
+// verifyOneQuote checks one finding's quote against the artifact and
+// downgrades or re-places as needed. Early returns are deliberate: the
+// severity cap lives in the caller, outside every early-return path.
+func verifyOneQuote(norm string, lines []string, f *Finding) {
+	if f.Evidence.Rank() < EvidenceQuoted.Rank() {
+		return
+	}
+	if normalizeToken(f.Quote) == "" {
+		return // an empty quote is handled by the MAJOR severity rule
+	}
+	q := f.Quote
+	if !strings.Contains(norm, normalizeToken(q)) {
+		// Fallback: the model may copy the quote with the prompt's
+		// "  12 | " line-number prefixes. Stripping can also mangle a
+		// genuine "12 | x" text line, so strip only when the raw quote
+		// fails the global match.
+		stripped := stripLinePrefixes(f.Quote)
+		if stripped == "" || !strings.Contains(norm, normalizeToken(stripped)) {
+			f.Evidence = EvidenceOpinion
+			return
+		}
+		q = stripped
+	}
+	f.Quote = q
+	if f.Span.FromLine < 1 || f.Span.FromLine > len(lines) {
+		return // unplaced span: the global match above stands
+	}
+	to := f.Span.ToLine
+	if to > len(lines) {
+		to = len(lines)
+	}
+	window := normalizeToken(strings.Join(lines[f.Span.FromLine-1:to], " "))
+	if !strings.Contains(window, normalizeToken(q)) {
+		// Real text, wrong location: re-place the span by sliding a
+		// same-size window around the claimed one (LLM off-by-one is
+		// common); only downgrade to opinion when nothing nearby holds
+		// the quote.
+		if !relocateSpan(lines, f, q) {
+			f.Evidence = EvidenceOpinion // real text, wrong location
+		}
+	}
+}
+
 // relocateSpan searches a +/-3-line neighborhood around the claimed span
-// for the quote and, when found, rewrites the span in place.
+// for the quote and, when found, rewrites the span in place. Windows are
+// tried nearest the claimed span first — a quote appearing twice in the
+// artifact must re-place onto the occurrence the seat meant, not the first
+// one in the file.
 func relocateSpan(lines []string, f *Finding, q string) bool {
 	norm := normalizeToken(q)
 	if norm == "" {
@@ -475,19 +494,28 @@ func relocateSpan(lines []string, f *Finding, q string) bool {
 	if size < 0 {
 		size = 0
 	}
-	lo := f.Span.FromLine - 4
-	if lo < 0 {
-		lo = 0
+	claimed := f.Span.FromLine - 1
+	if claimed < 0 {
+		claimed = 0
 	}
-	hi := f.Span.ToLine + 3
-	if hi > len(lines) {
-		hi = len(lines)
+	last := len(lines) - 1 - size
+	if last < 0 {
+		return false
 	}
-	for start := lo; start+size < hi; start++ {
+	tryStart := func(start int) bool {
+		if start < 0 || start > last {
+			return false
+		}
 		window := normalizeToken(strings.Join(lines[start:start+size+1], " "))
 		if strings.Contains(window, norm) {
 			f.Span.FromLine = start + 1
 			f.Span.ToLine = start + 1 + size
+			return true
+		}
+		return false
+	}
+	for d := 0; d <= 3; d++ {
+		if tryStart(claimed-d) || tryStart(claimed+d) {
 			return true
 		}
 	}
