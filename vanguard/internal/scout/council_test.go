@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -345,11 +346,12 @@ func TestRetryDelayHonorsResetWindow(t *testing.T) {
 }
 
 // confirmedJudgeMock answers every judge call with CONFIRMED on the first
-// attempt; requests are counted.
-func confirmedJudgeMock(t *testing.T, calls *int) string {
+// attempt; requests are counted atomically — judge calls run concurrently,
+// and a plain int loses increments under that race.
+func confirmedJudgeMock(t *testing.T, calls *atomic.Int64) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*calls++
+		calls.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{"co" + "ntent": `{"verdict":"CONFIRMED","rationale":"quote matches"}`}, ""))
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{}, "stop"))
@@ -366,7 +368,7 @@ func confirmedJudgeMock(t *testing.T, calls *int) string {
 // reason recorded, and consumes no judge call.
 func TestUncorroboratedAbsenceSkipsJudge(t *testing.T) {
 	t.Setenv("SCOUT_TEST_KEY", "test-key")
-	calls := 0
+	var calls atomic.Int64
 	baseURL := confirmedJudgeMock(t, &calls)
 	cfg := scoutTestConfig(baseURL)
 	cfg.defaults()
@@ -387,7 +389,7 @@ func TestUncorroboratedAbsenceSkipsJudge(t *testing.T) {
 	if s := clusters[0].ClosingRule; s != "single seat, uncorroborated absence claim; judge skipped" {
 		t.Fatalf("closing rule for lone absence claim: %q", s)
 	}
-	if calls != 3 {
-		t.Fatalf("expected judge calls only for corroborated absence + non-absence kinds, got %d", calls)
+	if calls.Load() != 3 {
+		t.Fatalf("expected judge calls only for corroborated absence + non-absence kinds, got %d", calls.Load())
 	}
 }

@@ -192,7 +192,10 @@ func TestVerifyQuotesSpanCheck(t *testing.T) {
 		{Quote: "GHOST-TEXT-NOWHERE", Evidence: EvidenceQuoted, Span: LineSpan{1, 2}},
 	}
 	verifyQuotes(artifact, findings)
-	if findings[0].Evidence != EvidenceQuoted || findings[0].Span.FromLine != 1 || findings[0].Span.ToLine != 2 {
+	// Re-placement prefers the window nearest the claimed span: the quote
+	// lives on line 2 and the claimed span starts at line 3, so the size-2
+	// window lines 2-3 wins over lines 1-2.
+	if findings[0].Evidence != EvidenceQuoted || findings[0].Span.FromLine != 2 || findings[0].Span.ToLine != 3 {
 		t.Fatalf("nearby real quote must re-place span, got %s span %+v", findings[0].Evidence, findings[0].Span)
 	}
 	if findings[1].Evidence != EvidenceQuoted {
@@ -206,6 +209,30 @@ func TestVerifyQuotesSpanCheck(t *testing.T) {
 	}
 	if findings[4].Evidence != EvidenceOpinion {
 		t.Fatalf("quote absent from the artifact must downgrade, got %s", findings[4].Evidence)
+	}
+}
+
+// The severity cap must hold on every path through the quote check,
+// including the early returns: a ghost quote (continue) and a self-declared
+// low-evidence MAJOR (early return) both used to reach clustering still
+// MAJOR, where they could merge with an INFO/quoted member.
+func TestVerifyQuotesCapsSubQuotedMajor(t *testing.T) {
+	artifact := "alpha\nbeta\ngamma\n"
+	findings := []Finding{
+		// Ghost quote: the check downgrades to opinion and returns early —
+		// the cap must still run.
+		{Kind: KindContradiction, Severity: SeverityMajor, Evidence: EvidenceQuoted,
+			Quote: "GHOST-TEXT-NOWHERE", Span: LineSpan{1, 2}},
+		// Self-declared sub-quoted evidence: the check returns before
+		// touching the quote — the cap must still run.
+		{Kind: KindContradiction, Severity: SeverityMajor, Evidence: EvidenceOpinion,
+			Quote: "alpha", Span: LineSpan{1, 1}},
+	}
+	verifyQuotes(artifact, findings)
+	for i, want := range []string{"ghost quote", "self-declared opinion"} {
+		if findings[i].Severity != SeverityMinor {
+			t.Fatalf("%s: MAJOR with sub-quoted evidence must cap to MINOR, got %s", want, findings[i].Severity)
+		}
 	}
 }
 
@@ -268,6 +295,42 @@ func TestReadFileRedactsSecrets(t *testing.T) {
 	}
 	if _, err := (readFileTool{w}).Execute(context.Background(), json.RawMessage(`{"path":".env"}`)); err == nil {
 		t.Fatal(".env must be refused")
+	}
+}
+
+// A from/to window that opens INSIDE a PEM key block must not receive the
+// raw body: redaction runs on the whole file before any slicing.
+func TestReadFileRedactsKeyBodyInsideWindow(t *testing.T) {
+	root := t.TempDir()
+	pem := "-----BEGIN " + "RSA PRIVATE KEY-----\n" +
+		"Proc-Type: 4,ENCRYPTED\n" +
+		"DEK-Info: DES-EDE3-CBC,0000AABB\n" +
+		"FAKEBODY0000000000000000000000000\n" +
+		"FAKEBODY1111111111111111111111111\n" +
+		"-----END " + "RSA PRIVATE KEY-----\n" +
+		"after: value\n"
+	if err := os.WriteFile(filepath.Join(root, "service.yaml"), []byte(pem), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := wsTools(t, root)
+	out, err := (readFileTool{w}).Execute(context.Background(), json.RawMessage(`{"path":"service.yaml","from_line":3,"to_line":5}`))
+	if err != nil {
+		t.Fatalf("read_file: %v", err)
+	}
+	if strings.Contains(out, "FAKEBODY") {
+		t.Fatalf("key body must never reach the model, got %q", out)
+	}
+	// The body lines collapse to empty lines (newlines preserved), and the
+	// window that does contain the masked block shows the marker.
+	if !strings.HasPrefix(out, "   3 | \n") {
+		t.Fatalf("in-block lines must be empty after masking, got %q", out)
+	}
+	head, err := (readFileTool{w}).Execute(context.Background(), json.RawMessage(`{"path":"service.yaml","from_line":1,"to_line":1}`))
+	if err != nil {
+		t.Fatalf("read_file head: %v", err)
+	}
+	if !strings.Contains(head, "[REDACTED:private_key_block]") || strings.Contains(head, "BEGIN") {
+		t.Fatalf("masked marker expected at the block's first line, got %q", head)
 	}
 }
 
