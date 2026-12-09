@@ -393,3 +393,35 @@ func TestUncorroboratedAbsenceSkipsJudge(t *testing.T) {
 		t.Fatalf("expected judge calls only for corroborated absence + non-absence kinds, got %d", calls.Load())
 	}
 }
+
+// The span-width cap: overlapping same-kind findings merge only while the
+// union stays reviewable; a giant-span finding clusters alone instead of
+// absorbing everything of its kind.
+func TestClusterSpanWidthCap(t *testing.T) {
+	narrow := []Finding{
+		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{10, 14}),
+		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{13, 15}),
+	}
+	merged := clusterFindings(narrow)
+	if len(merged) != 1 || merged[0].Span.FromLine != 10 || merged[0].Span.ToLine != 15 {
+		t.Fatalf("overlapping narrow findings must merge, got %+v", merged)
+	}
+
+	wide := []Finding{
+		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, 60}),
+		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{50, 80}),
+	}
+	split := clusterFindings(wide)
+	if len(split) != 2 {
+		t.Fatalf("a union past the cap must not merge, got %+v", split)
+	}
+
+	alone := []Finding{
+		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, maxClusterSpan + 10}),
+		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{5, 6}),
+	}
+	solo := clusterFindings(alone)
+	if len(solo) != 2 {
+		t.Fatalf("a wide-span finding must cluster alone, got %+v", solo)
+	}
+}

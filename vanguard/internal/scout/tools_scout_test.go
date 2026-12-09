@@ -207,3 +207,65 @@ func TestSeatToolRegistry(t *testing.T) {
 		}
 	}
 }
+
+// Credential material beyond the classic names must be refused:
+// .git/config carries remote URLs that can embed tokens, and terraform
+// state files carry everything they ever created.
+func TestSensitivePathsConfigAndTfstate(t *testing.T) {
+	for _, p := range []string{".git/config", "infra/main.tfstate", "infra/main.tfstate.backup"} {
+		if !isSensitivePath(p) {
+			t.Fatalf("%q must be sensitive", p)
+		}
+	}
+	if isSensitivePath("docs/git-config-guide.md") {
+		t.Fatal("prose about config must stay readable")
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"o\"]\nurl = https://user:token@host/repo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := wsTools(t, root)
+	if _, err := (readFileTool{w}).Execute(context.Background(), json.RawMessage(`{"path":".git/config"}`)); err == nil {
+		t.Fatal(".git/config must be refused")
+	}
+}
+
+// list_dir hides credential material from the model even as a name: a
+// listing is a menu of what to read next.
+func TestListDirHidesSensitiveFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"doc.md", ".env", "state.tfstate"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := wsTools(t, root)
+	out, err := (listDirTool{w}).Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("list_dir: %v", err)
+	}
+	if !strings.Contains(out, "doc.md") || strings.Contains(out, ".env") || strings.Contains(out, "state.tfstate") {
+		t.Fatalf("sensitive names must be hidden from listings: %q", out)
+	}
+}
+
+// A byte-cap-truncated read must say so: a silent prefix reads as the
+// whole file.
+func TestReadFileTruncationNotice(t *testing.T) {
+	root := t.TempDir()
+	big := strings.Repeat("line\n", maxReadFileBytes/4)
+	if err := os.WriteFile(filepath.Join(root, "big.md"), []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := wsTools(t, root)
+	out, err := (readFileTool{w}).Execute(context.Background(), json.RawMessage(`{"path":"big.md"}`))
+	if err != nil {
+		t.Fatalf("read_file: %v", err)
+	}
+	if !strings.Contains(out, "(file truncated at ") {
+		t.Fatalf("truncation must be reported: %q", out[len(out)-120:])
+	}
+}

@@ -112,3 +112,32 @@ func TestRetryDelayRateLimitFloor(t *testing.T) {
 		t.Fatalf("plain errors keep the base delay, got %s", d)
 	}
 }
+
+func fastRateLimitWindow(t *testing.T) {
+	t.Helper()
+	old := rateLimitWindow
+	rateLimitWindow = 20 * time.Millisecond
+	t.Cleanup(func() { rateLimitWindow = old })
+}
+
+// Riding red windows has a total wall-clock bound: a pool that stays red
+// past the window must hand the seat's vote back instead of hanging the
+// run past 25 attempts x the 30s delay cap.
+func TestRateLimitWindowBound(t *testing.T) {
+	fastRateLimitFloor(t)
+	fastRateLimitWindow(t)
+	calls := 0
+	baseURL := rateLimitStormMock(t, 2*rateLimitAttempts-1, &calls, `{"findings":[]}`)
+	caller := stormCaller(t, baseURL)
+	start := time.Now()
+	_, err := caller.ask(context.Background(), ModelRef{Provider: "mock", Model: "m1"}, "system", "user", "seat-window")
+	if err == nil {
+		t.Fatal("a red pool past the window must fail the call")
+	}
+	if !strings.Contains(err.Error(), "rate-limit window exceeded") {
+		t.Fatalf("deadline must name itself, got: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("deadline must bound the wait, took %s", elapsed)
+	}
+}
