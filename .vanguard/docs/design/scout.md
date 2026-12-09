@@ -100,8 +100,9 @@ never leak through a commit.
 
 ### CUJ 1: An author evaluates a draft before putting it into service
 
-An author runs `vanguard scout draft.md`. Seven seats read the file in
-parallel with their checklists, the chairman clusters their findings, MAJOR
+An author runs `vanguard scout draft.md`. Eight seat roles read the file —
+comprehension first as the gate, then seven checklists in parallel — the
+chairman clusters their findings, MAJOR
 clusters go to an anonymous judge, and the author gets an exit code
 plus a report listing confirmed traps with quotes and failure scenarios.
 
@@ -547,10 +548,14 @@ traced.
    (`internal/agentloop`) is vendored in this repository, stdlib-only.
 2. **Fail-closed everywhere**: config errors abort before any model call; an
    unrunnable council is exit 4, never clean.
-3. **Cost ceilings by construction**: up to eight seat calls per run — a
+3. **Cost ceilings by construction**: one model call per seat instance and
+   eight seat roles per run, so a single-staffed council costs eight seat
+   calls — a
    judge-confirmed self-containment failure stops after the comprehension
    seat and its gate judge calls; judge calls only run on MAJOR clusters;
-   every call is accounted per seat in the report.
+   every call is accounted per seat in the report. Staffing a seat with
+   several model refs multiplies that seat's calls and `seats_total`
+   accordingly — the ceiling scales per instance, not per role.
 4. **No writes**: no tool writes to disk; the only file scout writes is the
    report path given via `-o`.
 5. **Secret hygiene**: secret-shaped text is redacted before it leaves the
@@ -614,7 +619,8 @@ Implemented in `vanguard/internal/scout` and `vanguard/cmd/vanguard/scout.go`:
 
 - **Artifact**: the markdown file under review.
 - **Seat**: one named reviewer role with a fixed lens; one model call per
-  seat.
+  seat instance, and a seat staffed with several model refs runs one
+  instance per ref.
 - **Chairman**: the code-only component that clusters findings and closes
   verdicts; it never calls a model to decide by itself.
 - **Judge**: an anonymous model call that verifies MAJOR clusters;
