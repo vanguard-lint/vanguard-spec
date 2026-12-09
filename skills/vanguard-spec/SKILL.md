@@ -1,4 +1,4 @@
----
+﻿---
 name: vanguard-spec
 description: Keep specification documents honest over time with the vanguard CLI (check, observe, the lock) and review them with the council (vanguard scout). Use when the user asks to keep a spec, design doc, runbook, or rules file in sync with the code it describes; mentions vanguard, staleness, attestation, the lock, check, observe, seats, findings, clusters, exit codes, gate blocks, or degraded runs; or wants document lifecycle or spec review wired into CI.
 ---
@@ -10,7 +10,7 @@ description: Keep specification documents honest over time with the vanguard CLI
 `vanguard` is a standalone CLI that keeps specification documents honest.
 Its core is the document lifecycle: `check` verifies that documents are
 still fresh against the code they describe, and `observe` attests a
-reviewed document into `vanguard.lock`. Both are deterministic, need no
+reviewed document into `.vanguard/vanguard.lock`. Both are deterministic, need no
 model, and work right after `vanguard init` - this is the half to reach
 for first, every day.
 
@@ -59,8 +59,10 @@ First run = install, init, commit. The lifecycle works from step 2 with
 zero LLM wiring; step 3 is only for council reviews.
 
 ```sh
-# 1. install: release assets ship a .sha256 sidecar - verify it
+# 1. install (pick one):
 go install github.com/vanguard-lint/vanguard/cmd/vanguard@latest
+#    or download a release asset from GitHub releases; release assets ship
+#    a .sha256 sidecar - verify it before running the binary
 
 cd <repo-root>
 vanguard init            # 2. scaffold .vanguard/ - commit the store now;
@@ -70,7 +72,7 @@ vanguard init            # 2. scaffold .vanguard/ - commit the store now;
 vanguard scout config provider add --base-url <url> --api-key-env <ENV> --model <name>
 vanguard scout config model set judge <provider>/<model>
 vanguard scout config model set <seat> <provider>/<model>   # every seat
-vanguard scout docs/short-spec.md -f json                   # smoke-run
+vanguard scout <your-draft>.md -f json                      # smoke-run on any markdown draft
 ```
 
 - Model refs are `<provider>/<model>`; ids may contain slashes. A seat
@@ -104,9 +106,13 @@ vanguard scout docs/short-spec.md -f json                   # smoke-run
 
 - `vanguard check [doc-id]` - read-only, two phases (structure, then
   freshness). Advisories never set the exit bit, so CI gates on the exit
-  code alone.
+  code alone. `check` exit bits compose by OR:
+  `1` fatal error, `2` stale document, `4` dirty worktree, `8` unwatched
+  or unobserved gaps (under `--strict`), `16` binding failed, `32` a
+  change inside the observed range - `0` passes only when every bit is
+  clear.
 - `vanguard observe DOC-ID` - attest a document as reviewed and accurate
-  as of HEAD. The ONLY command that mutates `vanguard.lock`.
+  as of HEAD. The ONLY command that mutates `.vanguard/vanguard.lock`.
 
 The daily loop:
 
@@ -141,7 +147,7 @@ Engine discipline - do not work around it:
 
 Etiquette: run `check` freely and report it verbatim. `observe` attests
 a human review happened - never fabricate it, never edit
-`vanguard.lock` by hand; confirm the review before observing on request.
+`.vanguard/vanguard.lock` by hand; confirm the review before observing on request.
 Never claim a command ran when the transcript shows otherwise - report
 what actually happened, including nothing.
 
@@ -150,8 +156,8 @@ what actually happened, including nothing.
 Everything below is about scout, the optional review half.
 
 ```sh
-vanguard scout docs/auth-spec.md -f json          # JSON to stdout
-vanguard scout docs/auth-spec.md -o report.json   # JSON to file
+vanguard scout <draft>.md -f json                 # JSON to stdout
+vanguard scout <draft>.md -o report.json   # JSON to file
 ```
 
 | Exit | Meaning |
@@ -246,7 +252,7 @@ and post the summary for humans. Reporting-only: no auto-fix, no auto-PR.
 - name: Spec review
   env:
     NINE_ROUTER_API_KEY: ${{ secrets.NINE_ROUTER_API_KEY }}
-  run: vanguard scout docs/auth-spec.md -o vanguard-report.json
+  run: vanguard scout <draft>.md -o vanguard-report.json
   # exit 3 = council did not pass; exit 4 = setup broken (alert, not a review result)
 - uses: actions/upload-artifact@v4
   if: always()
