@@ -281,6 +281,7 @@ vanguard check [doc-id] --format json            # freshness two-phase (no LLM)
 vanguard check --path DIR --format json          # reverse lookup before editing
 vanguard observe DOC-ID                          # attest: only lock-mutating command
 vanguard scout FILE -o report.json               # review one file, save JSON
+vanguard scout FILE --log run.jsonl              # raw JSON-lines trace (- = stderr tail)
 vanguard scout config provider add|list|remove   # LLM wiring (keys stay in env)
 vanguard scout config model set|add|clear ...    # assign / staff seats and judge
 ```
