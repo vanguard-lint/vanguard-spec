@@ -148,7 +148,10 @@ is spent:
    names and verifies them; unresolved paths become mechanical PHANTOM_REF
    findings.
 6. **Comprehension gate** — the comprehension seat runs first, alone, and
-   its answer carries the paraphrase plus a `blocked` claim. `blocked` is
+   its answer carries the paraphrase plus a `blocked` claim. Multiple
+   comprehension instances report their paraphrases in roster order, and
+   the earliest roster instance's claim gates the run — never goroutine
+   completion order. `blocked` is
    reserved for connection failure in the strict sense: the content of a
    required step lives in material the envelope does not contain, so the
    seat cannot paraphrase what the artifact asks at all. Defects of the
@@ -217,7 +220,11 @@ is cut — a window that opens inside a key block must never receive the raw
 body. Matches are replaced with
 `[REDACTED:<rule>]` before any provider sees the
 text — including workspace files seats read through tools, where the
-whole-block sweep runs before the per-rule patterns. Each redaction is
+whole-block sweep runs before the per-rule patterns. Credential material is
+refused by name and by path — `.git/config` (remote URLs can embed tokens)
+and terraform state files among them — and directory listings hide those
+names, so a listing is never a menu of what to read next. A read cut short
+by the byte cap says so instead of returning a silent prefix. Each redaction is
 reported (line, rule). Nothing is blocked: redaction protects the transport,
 and the file keeps being reviewed. Provider API keys are read from
 environment variables at call time and are never stored or sent in prompts.
@@ -235,7 +242,9 @@ that explicitly disclaims the reference ("nothing in this ...",
 "does not require ...") keeps the finding visible but downgrades it to
 MINOR — a phrase match must never decide a blocker in either direction.
 Unresolved references become `PHANTOM_REF` findings (E3) without
-any seat vote.
+any seat vote — path references and tool mentions alike: a tool named
+outside the registry leaves the described workflow unrunnable, exactly
+like a missing file.
 
 ### Council — seats, evidence, chairman
 
@@ -331,7 +340,9 @@ Evidence discipline is enforced in code, not only in prompts:
 **Chairman (code, not a model):** clusters findings by error kind + overlapping
 span (severity escalates to the strongest member rank; the cluster quote and
 rationale come from the member that sets the severity, not from whoever
-raised the strongest evidence), then applies the verdict
+raised the strongest evidence; a merged span stays within a reviewable
+width — past the cap a finding clusters alone instead of absorbing its
+kind), then applies the verdict
 table: mechanical evidence (mechanical checks only) → `CONFIRMED`; every
 MAJOR cluster → parallel anonymous judge calls (never a same-family model as
 either side) → `CONFIRMED` or `REJECTED`; non-MAJOR clusters →
@@ -409,7 +420,7 @@ traced.
 ### Error cases (failures of scout itself)
 
 1. Provider unreachable, rate-limited, or empty answer: the affected call is
-   retried adaptively — a class-weighted retry budget — rate-limit failures may run to 25 attempts because a rejected request costs no tokens and a shared pool’s red windows outlast any small budget; empty answers keep three attempts because they spend tokens and are not cured by waiting — waiting out a provider-stated rate-limit reset window and backing off rising for empty answers; a retry after an empty answer says so in the prompt. A persistent failure discards that seat's
+   retried adaptively — a class-weighted retry budget — rate-limit failures may run to 25 attempts because a rejected request costs no tokens and a shared pool’s red windows outlast any small budget; empty answers keep three attempts because they spend tokens and are not cured by waiting — waiting out a provider-stated rate-limit reset window and backing off rising for empty answers; a retry after an empty answer says so in the prompt. Riding red windows is bounded in wall clock: a pool that stays red past the window fails the call, the seat's vote is discarded, and the run continues degraded. A persistent failure discards that seat's
    vote, records a warning, and the run continues with the remaining seats.
    If no seat at all responds, the run is an execution failure (exit 4),
    never a silent "clean".
