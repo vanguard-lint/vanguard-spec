@@ -47,7 +47,11 @@ Council review (the add-on half):
 | evidence ladder | reproduced > mechanical > source > quoted > opinion; seats cap at `quoted`; opinion never confirms |
 
 A MAJOR without an exact quote plus a failure scenario downgrades to
-MINOR at parse time; quotes are verified inside the claimed span.
+MINOR at parse time; a MAJOR whose evidence is below `quoted` is capped
+to MINOR before clustering. Quotes are verified inside the claimed span:
+a real quote found within a few lines of the claimed span re-places the
+span instead of downgrading; a quote nowhere in the artifact downgrades
+to `opinion`, which never confirms.
 
 ## Setup
 
@@ -199,9 +203,12 @@ in-text defects is a pre-rc.5 build: upgrade and rerun. If the missing
 document is optional, the block is not legitimate: provide it or drop
 the required framing - never edit the artifact just to silence the gate.
 
-**Judge resilience (rc.3+):** adaptive retries (up to three, waiting out
-rate-limit windows, backoff on empty answers) plus one sweep retry after
-the council drains. A failure that survives leaves the cluster
+**Judge resilience (rc.7+):** a class-weighted retry budget — rate-limit
+failures may run to 25 attempts because a rejected request costs no tokens
+and a shared pool's red windows outlast any small budget; empty answers
+keep three attempts because they spend tokens and are not cured by waiting
+(a retry says so in the prompt). Plus one sweep retry after the council
+drains. A failure that survives leaves the cluster
 UNVERIFIED_SUSPICION and records an error - never report such a run as
 clean, never treat judge-failed clusters as rejected.
 
@@ -217,8 +224,11 @@ stagger runs, schedule off-peak.
 |---|---|---|
 | rc.2 | judge swallowed findings on rate limit | rc.3 (retries + window wait + sweep) |
 | rc.4 | gate blocked on ordinary in-text defects | rc.5 (blocks only absent referenced material) |
+| pre-rc.7 | fixed three-strike judge retries starved on shared-pool rate limits | rc.7 (class-weighted budget; rate limits to 25) |
+| rc.6-rc.9 | hard-coded max_tokens ceilings truncated reasoning models mid-JSON or returned empty answers on 90+ line documents | rc.10 (max_tokens omitted; the provider applies its own ceiling) |
+| pre-rc.10 | PEM redaction masked only the header and leaked the key body; document-relative references flagged as PHANTOM_REF; off-by-one spans downgraded real quotes | rc.10 (whole-block redaction incl. inline forms, doc-directory resolution, span re-placement) |
 
-Always run rc.5 or later; after upgrading, rerun previous reviews -
+Always run the newest release; after upgrading, rerun previous reviews -
 reports from buggy versions are not comparable.
 
 ## Sweeps and CI
