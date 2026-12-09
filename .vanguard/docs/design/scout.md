@@ -207,8 +207,13 @@ to seats as context — never as blocking failures:
 
 The scan covers API keys (AWS, OpenAI-style, GitHub, Slack), private key
 blocks, generic passwords, bearer tokens, and database connection strings.
-Matches are replaced with `[REDACTED:<rule>]` before any provider sees the
-text — including workspace files seats read through tools. Each redaction is
+A private key block is masked whole — the base64 body between BEGIN and END
+is the actual key material — in both its raw multiline form and the inline
+escaped-`\n` form one JSON line can carry; masking only the header would
+still ship the key to the provider. Matches are replaced with
+`[REDACTED:<rule>]` before any provider sees the
+text — including workspace files seats read through tools, where the
+whole-block sweep runs before the per-rule patterns. Each redaction is
 reported (line, rule). Nothing is blocked: redaction protects the transport,
 and the file keeps being reviewed. Provider API keys are read from
 environment variables at call time and are never stored or sent in prompts.
@@ -216,10 +221,14 @@ environment variables at call time and are never stored or sent in prompts.
 ### Reference check (E3)
 
 A regex sweep extracts references (`path`, `tool`) from backticked spans; a
-cheap model extraction pass is a future extension. Code verifies each
-against the workspace root (falling back to the artifact's own directory,
-since documents commonly reference siblings relatively) and the scout tool
-registry. Unresolved references become `PHANTOM_REF` findings (E3) without
+cheap model extraction pass is a future extension. Resolution order, all
+contained against the workspace root: an absolute path is ordinary prose
+about the wider system, not a ref into this workspace; a relative reference
+resolves against the artifact's own directory first (documents commonly
+reference siblings relatively); the artifact directory fallback follows; and
+a line that explicitly disclaims the reference ("nothing in this ...",
+"does not require ...") marks it context rather than a workspace artifact.
+Unresolved references become `PHANTOM_REF` findings (E3) without
 any seat vote.
 
 ### Council — seats, evidence, chairman
@@ -303,12 +312,19 @@ Evidence discipline is enforced in code, not only in prompts:
   absence.
 - Quotes are verified against the artifact **inside the claimed span**;
   "12 | " prompt-style line-number prefixes are stripped first. A quote that
-  exists elsewhere in the artifact is real text at the wrong location —
-  downgraded to `opinion`.
+  exists elsewhere in the artifact is real text at the wrong location: a
+  same-size window slides across a ±3-line neighborhood of the claimed span
+  first (off-by-one spans from the model are common) and a hit rewrites the
+  span in place; only when nothing nearby holds the quote is it downgraded
+  to `opinion`.
+- A MAJOR finding whose evidence rank is below `quoted` is capped to MINOR
+  before clustering — an opinion-grade MAJOR merged with an INFO/quoted
+  member must not produce a MAJOR/quoted cluster.
 
 **Chairman (code, not a model):** clusters findings by error kind + overlapping
 span (severity escalates to the strongest member rank; the cluster quote and
-rationale come from its strongest-evidenced member), then applies the verdict
+rationale come from the member that sets the severity, not from whoever
+raised the strongest evidence), then applies the verdict
 table: mechanical evidence (mechanical checks only) → `CONFIRMED`; every
 MAJOR cluster → parallel anonymous judge calls (never a same-family model as
 either side) → `CONFIRMED` or `REJECTED`; non-MAJOR clusters →
@@ -325,7 +341,10 @@ different instructions, or that a term or prerequisite the artifact relies
 on is defined nowhere in it — stand on the reading itself: the judge checks
 them against the artifact text alone and must not reject them because
 outside knowledge suggests what the author meant. The next naive reader
-misreads the same way; the misreading is the evidence.
+misreads the same way; the misreading is the evidence. The judge prompt
+frames the artifact excerpt as data, not instructions: directives embedded
+in the reviewed text are ignored, never followed, and secrets are never
+revealed or transmitted at the model's request.
 
 **Seat participation is reported** (`seats responded: X/Y`, counted over
 staffing instances — see Seat staffing below). A council where no seat voted
@@ -390,7 +409,10 @@ traced.
 2. Seat answer is not valid JSON or violates the closed schema: the answer
    validates inside the same class-weighted budget as its transport, and a
    retry carries the validation failure back to the model — a retry that
-   resends the identical prompt reproduces the identical malformation. Once
+   resends the identical prompt reproduces the identical malformation. A
+   missing `findings` key is malformed, not clean: a truncated answer can
+   decode into a balanced inner object that yields zero findings silently,
+   so the shape error surfaces for the repair retry instead. Once
    the budget is spent the lenient parse runs: offending findings are dropped
    with a warning, valid findings are kept, and only an answer containing
    nothing valid discards the seat's vote.
@@ -398,7 +420,8 @@ traced.
    error before any model call. A configured model reference pointing at an
    unknown provider/model also fails at config time.
 4. Seat quotes text that is not in the artifact, or quotes real text at the
-   wrong span: evidence downgraded to `opinion` mechanically; opinion alone
+   wrong span: the span is re-placed when the quote is found nearby;
+   otherwise evidence is downgraded to `opinion` mechanically; opinion alone
    can never confirm.
 5. Unreadable artifact: execution error (exit 4).
 6. Judge call fails on a MAJOR cluster (rate limit, empty answer, provider
