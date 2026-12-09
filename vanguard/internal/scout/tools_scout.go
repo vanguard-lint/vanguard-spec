@@ -75,6 +75,11 @@ func isSensitivePath(rel string) bool {
 // output leaves for a provider (the artifact is redacted before review, but
 // workspace files the tools read are not).
 func redactSecrets(s string) string {
+	// Whole-block masking first: tool output may carry a PEM block (raw or
+	// inline escaped-\n); the header-only pattern below would leak the body.
+	if keyBlockRe.MatchString(s) {
+		s = keyBlockRe.ReplaceAllLiteralString(s, "[REDACTED:private_key_block]")
+	}
 	for _, sp := range secretPatterns {
 		s = sp.re.ReplaceAllStringFunc(s, func(m string) string {
 			return "[REDACTED:" + sp.name + "]"

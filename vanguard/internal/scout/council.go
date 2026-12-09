@@ -34,6 +34,10 @@ func clusterFindings(findings []Finding) []Cluster {
 				}
 				if severityRank[f.Severity] > severityRank[c.Severity] {
 					c.Severity = f.Severity
+					// Quote/rationale must come from the member that sets
+					// the severity, not from whoever raised evidence.
+					c.Quote = f.Quote
+					c.Rationale = f.Rationale
 				}
 				if f.Evidence.Rank() > c.Evidence.Rank() {
 					c.Evidence = f.Evidence

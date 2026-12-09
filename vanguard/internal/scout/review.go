@@ -447,9 +447,51 @@ func verifyQuotes(artifact string, findings []Finding) {
 		}
 		window := normalizeToken(strings.Join(lines[f.Span.FromLine-1:to], " "))
 		if !strings.Contains(window, normalizeToken(q)) {
-			f.Evidence = EvidenceOpinion // real text, wrong location
+			// Real text, wrong location: re-place the span by sliding a
+			// same-size window around the claimed one (LLM off-by-one is
+			// common); only downgrade to opinion when nothing nearby holds
+			// the quote.
+			if !relocateSpan(lines, f, q) {
+				f.Evidence = EvidenceOpinion // real text, wrong location
+			}
+		}
+		// Opinion-grade evidence cannot carry MAJOR: cap before clustering
+		// (rc.9 red-team: a MAJOR/opinion finding merged with an INFO/quoted
+		// member produced a MAJOR/quoted cluster).
+		if f.Severity == SeverityMajor && f.Evidence.Rank() < EvidenceQuoted.Rank() {
+			f.Severity = SeverityMinor
 		}
 	}
+}
+
+// relocateSpan searches a +/-3-line neighborhood around the claimed span
+// for the quote and, when found, rewrites the span in place.
+func relocateSpan(lines []string, f *Finding, q string) bool {
+	norm := normalizeToken(q)
+	if norm == "" {
+		return false
+	}
+	size := f.Span.ToLine - f.Span.FromLine
+	if size < 0 {
+		size = 0
+	}
+	lo := f.Span.FromLine - 4
+	if lo < 0 {
+		lo = 0
+	}
+	hi := f.Span.ToLine + 3
+	if hi > len(lines) {
+		hi = len(lines)
+	}
+	for start := lo; start+size < hi; start++ {
+		window := normalizeToken(strings.Join(lines[start:start+size+1], " "))
+		if strings.Contains(window, norm) {
+			f.Span.FromLine = start + 1
+			f.Span.ToLine = start + 1 + size
+			return true
+		}
+	}
+	return false
 }
 
 // lineNumPrefixRe strips prompt-style "  12 | " prefixes models copy back.

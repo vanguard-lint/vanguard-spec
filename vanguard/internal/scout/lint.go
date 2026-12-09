@@ -52,12 +52,36 @@ var secretPatterns = []struct {
 	{"connection_string", regexp.MustCompile(`(?i)\b(mongodb|postgres(ql)?|mysql)://[^\s:]+:[^\s@]{6,}@`)},
 }
 
+// keyBlockRe matches PEM key blocks including the escaped-\n inline form
+// ("private_key": "-----BEGIN ... \nMIIE..."): the base64 body between
+// BEGIN and END is the actual key material — masking only the header would
+// still ship the key to the provider.
+var keyBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\n|[^-])*?-----END [A-Z ]*PRIVATE KEY-----`)
+
+// maskKeyBlocks replaces every key block (raw multiline or inline) with a
+// redaction marker and reports one hit per block.
+func maskKeyBlocks(s string) (string, []LintHit) {
+	var hits []LintHit
+	out := keyBlockRe.ReplaceAllStringFunc(s, func(m string) string {
+		line := 1 + strings.Count(s[:strings.Index(s, m)], "\n")
+		hits = append(hits, LintHit{Gate: CheckSecrets, Line: line, Rule: "private_key_block",
+			Severity: SeverityInfo, Detail: "secret-shaped text redacted before model calls"})
+		return "[REDACTED:private_key_block]"
+	})
+	return out, hits
+}
+
 // SanitizeSecrets masks secret-shaped text before any provider sees it.
 // Returns the masked copy and one hit per occurrence so the report can name
 // every redaction. Nothing is blocked: the file keeps being reviewed.
 func SanitizeSecrets(artifact string) (string, []LintHit) {
-	lines := strings.Split(artifact, "\n")
 	var hits []LintHit
+	// Whole-block masking first, on the raw text: blocks may be raw
+	// multiline OR inline with escaped \n inside one JSON line, which the
+	// line-based loop below cannot see.
+	artifact, blockHits := maskKeyBlocks(artifact)
+	hits = append(hits, blockHits...)
+	lines := strings.Split(artifact, "\n")
 	// Mask whole PEM key blocks first: the base64 body between BEGIN and
 	// END is the actual key material — masking only the header line would
 	// still ship the private key to the provider. A block that never ends
