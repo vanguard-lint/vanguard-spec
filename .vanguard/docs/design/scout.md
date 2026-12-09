@@ -432,6 +432,27 @@ traced.
   = configuration or execution error — a council that could not run is never
   reported as clean.
 
+### Run log (opt-in raw process trace)
+
+- `vanguard scout <file> --log <path>` writes one JSON line per process
+  event while the run is in flight: `run_start` (artifact path, line count,
+  seat roster), then a `call` / `result` pair for every model call attempt —
+  `call` carries the call sequence number, the session tag (seat role,
+  judge, gate judge), the model, the attempt number, and the full system and
+  user prompt as sent; `result` carries the raw answer text, the error if
+  the attempt failed, an ok flag, the wall-clock duration, and the token
+  usage. Retries appear as further call/result pairs, so a post-mortem can
+  replay the exact repair-context evolution attempt by attempt.
+- `--log -` streams the same lines to stderr for a live tail of a running
+  council (a background run can be watched without waiting for its report).
+- The run log is a side channel for post-mortems and prompt/answer studies,
+  never a second report format: the console and the report stay exactly as
+  specified above, and the log is written or not without changing any
+  verdict, exit code, or retry decision.
+- Off by default. A log contains the sanitized artifact and every raw model
+  answer, so it inherits the transport-hygiene rule of the artifact: never
+  commit one, and never point it inside the store.
+
 ### Error cases (failures of scout itself)
 
 1. Provider unreachable, rate-limited, or empty answer: the affected call is
