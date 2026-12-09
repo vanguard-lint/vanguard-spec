@@ -258,7 +258,7 @@ func TestClusterSeverityEscalationRank(t *testing.T) {
 		mkFinding("F001", "clarity", KindAmbiguous, SeverityInfo, EvidenceQuoted, LineSpan{2, 3}),
 		mkFinding("F002", "loophole", KindAmbiguous, SeverityMinor, EvidenceQuoted, LineSpan{2, 3}),
 	}
-	clusters := clusterFindings(findings)
+	clusters := clusterFindings(nil, findings)
 	if len(clusters) != 1 || clusters[0].Severity != SeverityMinor {
 		t.Fatalf("severity must escalate INFO→MINOR, got %+v", clusters)
 	}

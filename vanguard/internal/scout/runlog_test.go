@@ -44,7 +44,7 @@ func TestRunLogCapturesStormRetries(t *testing.T) {
 	}
 
 	events := decodeRunLog(t, buf.String())
-	var callsSeen, turns, results []map[string]any
+	var callsSeen, turns, retries, results []map[string]any
 	for _, ev := range events {
 		if ev["ts"] == "" {
 			t.Fatalf("event has no ts: %v", ev)
@@ -54,6 +54,8 @@ func TestRunLogCapturesStormRetries(t *testing.T) {
 			callsSeen = append(callsSeen, ev)
 		case "turn":
 			turns = append(turns, ev)
+		case "retry":
+			retries = append(retries, ev)
 		case "result":
 			results = append(results, ev)
 		default:
@@ -63,6 +65,18 @@ func TestRunLogCapturesStormRetries(t *testing.T) {
 	if len(callsSeen) != 3 || len(turns) != 3 || len(results) != 3 {
 		t.Fatalf("3 attempts expected (call/turn/result each), got %d calls / %d turns / %d results: %s",
 			len(callsSeen), len(turns), len(results), buf.String())
+	}
+	// Every failed attempt logs its retry decision with the storm class.
+	if len(retries) != 2 {
+		t.Fatalf("2 retry decisions expected, got %d: %s", len(retries), buf.String())
+	}
+	for _, r := range retries {
+		if r["class"] != "rate_limit" {
+			t.Fatalf("storm retries must classify as rate_limit: %v", r)
+		}
+		if r["delay_ms"].(float64) < 0 || r["budget"].(float64) != float64(rateLimitAttempts) {
+			t.Fatalf("storm retry must carry the wide budget: %v", r)
+		}
 	}
 	// Each result follows its call, attempts ascend 0,1,2.
 	for i := range results {

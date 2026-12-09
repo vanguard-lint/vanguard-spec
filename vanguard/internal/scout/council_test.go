@@ -21,7 +21,7 @@ func TestClusterByKindAndSpanOverlap(t *testing.T) {
 		mkFinding("F002", "loophole", KindAmbiguous, SeverityMinor, EvidenceOpinion, LineSpan{3, 6}),
 		mkFinding("F003", "cutter", KindBloat, SeverityMinor, EvidenceQuoted, LineSpan{3, 6}),
 	}
-	clusters := clusterFindings(findings)
+	clusters := clusterFindings(nil, findings)
 	if len(clusters) != 2 {
 		t.Fatalf("expected 2 clusters (overlapping AMBIGUOUS merge, separate BLOAT), got %d: %+v", len(clusters), clusters)
 	}
@@ -63,7 +63,7 @@ func TestCloseVerdictsMechanicalConfirms(t *testing.T) {
 	// Built through clusterFindings like production: the mechanical member
 	// sets the severity, so it may self-confirm.
 	f := mkFinding("F001", "refs", KindPhantomRef, SeverityMajor, EvidenceMechanical, LineSpan{1, 2})
-	clusters := clusterFindings([]Finding{f})
+	clusters := clusterFindings(nil, []Finding{f})
 	caller.closeVerdicts(context.Background(), "artifact", clusters, []Finding{f})
 	if len(clusters) != 1 || clusters[0].Verdict != VerdictConfirmed {
 		t.Fatalf("mechanical evidence that sets the severity must confirm, got %+v", clusters)
@@ -76,7 +76,7 @@ func TestCloseVerdictsMechanicalConfirms(t *testing.T) {
 func TestCloseVerdictsMixedSeverityStaysWithJudge(t *testing.T) {
 	mech := mkFinding("F001", "refs", KindPhantomRef, SeverityMinor, EvidenceMechanical, LineSpan{10, 12})
 	seat := mkFinding("F002", "implementer", KindPhantomRef, SeverityMajor, EvidenceQuoted, LineSpan{10, 14})
-	clusters := clusterFindings([]Finding{mech, seat})
+	clusters := clusterFindings(nil, []Finding{mech, seat})
 	if len(clusters) != 1 {
 		t.Fatalf("overlapping same-kind findings must cluster, got %+v", clusters)
 	}
@@ -437,7 +437,7 @@ func TestClusterSpanWidthCap(t *testing.T) {
 		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{10, 14}),
 		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{13, 15}),
 	}
-	merged := clusterFindings(narrow)
+	merged := clusterFindings(nil, narrow)
 	if len(merged) != 1 || merged[0].Span.FromLine != 10 || merged[0].Span.ToLine != 15 {
 		t.Fatalf("overlapping narrow findings must merge, got %+v", merged)
 	}
@@ -446,7 +446,7 @@ func TestClusterSpanWidthCap(t *testing.T) {
 		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, 60}),
 		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{50, 80}),
 	}
-	split := clusterFindings(wide)
+	split := clusterFindings(nil, wide)
 	if len(split) != 2 {
 		t.Fatalf("a union past the cap must not merge, got %+v", split)
 	}
@@ -456,7 +456,7 @@ func TestClusterSpanWidthCap(t *testing.T) {
 		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, 60}),
 		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{5, 6}),
 	}
-	kept := clusterFindings(contained)
+	kept := clusterFindings(nil, contained)
 	if len(kept) != 1 || len(kept[0].Members) != 2 || kept[0].Span.ToLine != 60 {
 		t.Fatalf("a nested finding must join a within-cap cluster, got %+v", kept)
 	}
@@ -466,7 +466,7 @@ func TestClusterSpanWidthCap(t *testing.T) {
 		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, maxClusterSpan + 10}),
 		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{maxClusterSpan + 5, maxClusterSpan + 20}),
 	}
-	solo := clusterFindings(growing)
+	solo := clusterFindings(nil, growing)
 	if len(solo) != 2 {
 		t.Fatalf("a growth past the cap must not merge, got %+v", solo)
 	}
@@ -478,7 +478,7 @@ func TestClusterSpanWidthCap(t *testing.T) {
 		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, 2000}),
 		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{5, 6}),
 	}
-	split2 := clusterFindings(swallow)
+	split2 := clusterFindings(nil, swallow)
 	if len(split2) != 2 {
 		t.Fatalf("a giant cluster must not absorb nested findings, got %+v", split2)
 	}
@@ -491,7 +491,7 @@ func TestSeverityMechEqualSeverityOrderIndependent(t *testing.T) {
 		mkFinding("F001", "implementer", KindPhantomRef, SeverityMajor, EvidenceQuoted, LineSpan{1, 2}),
 		mkFinding("F002", "refs", KindPhantomRef, SeverityMajor, EvidenceMechanical, LineSpan{1, 2}),
 	}
-	cl := clusterFindings(seatFirst)
+	cl := clusterFindings(nil, seatFirst)
 	if len(cl) != 1 || !cl[0].severityMech {
 		t.Fatalf("mechanical member with equal severity must co-own it, got %+v", cl)
 	}
@@ -499,7 +499,7 @@ func TestSeverityMechEqualSeverityOrderIndependent(t *testing.T) {
 		mkFinding("F001", "refs", KindPhantomRef, SeverityMajor, EvidenceMechanical, LineSpan{1, 2}),
 		mkFinding("F002", "implementer", KindPhantomRef, SeverityMajor, EvidenceQuoted, LineSpan{1, 2}),
 	}
-	cl2 := clusterFindings(mechFirst)
+	cl2 := clusterFindings(nil, mechFirst)
 	if len(cl2) != 1 || !cl2[0].severityMech {
 		t.Fatalf("mechanical member that set the severity must own it, got %+v", cl2)
 	}
@@ -507,7 +507,7 @@ func TestSeverityMechEqualSeverityOrderIndependent(t *testing.T) {
 		mkFinding("F001", "refs", KindPhantomRef, SeverityMinor, EvidenceMechanical, LineSpan{1, 2}),
 		mkFinding("F002", "implementer", KindPhantomRef, SeverityMajor, EvidenceQuoted, LineSpan{1, 2}),
 	}
-	cl3 := clusterFindings(seatHigher)
+	cl3 := clusterFindings(nil, seatHigher)
 	if len(cl3) != 1 || cl3[0].severityMech {
 		t.Fatalf("seat MAJOR must own the severity over mechanical MINOR, got %+v", cl3)
 	}

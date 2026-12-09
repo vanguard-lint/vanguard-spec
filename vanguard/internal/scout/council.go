@@ -19,7 +19,7 @@ const maxClusterSpan = 64
 // Severity escalates to the strongest member rank; the quote and rationale
 // shown for the cluster come from the member that SET the severity, not
 // from whoever raised the strongest evidence.
-func clusterFindings(findings []Finding) []Cluster {
+func clusterFindings(rl *RunLog, findings []Finding) []Cluster {
 	sorted := make([]Finding, len(findings))
 	copy(sorted, findings)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -53,6 +53,9 @@ func clusterFindings(findings []Finding) []Cluster {
 			grows := f.Span.FromLine < c.Span.FromLine || f.Span.ToLine > c.Span.ToLine
 			clusterWidth := c.Span.ToLine - c.Span.FromLine + 1
 			if u.ToLine-u.FromLine+1 > maxClusterSpan && (grows || clusterWidth > maxClusterSpan) {
+				// First-class decision: cross-confirmation can be lost
+				// here, so the trace must show the rejected merge.
+				rl.ClusterSkip(string(f.Kind), f, c.ID, "span cap refuses the union")
 				continue
 			}
 			c.Members = append(c.Members, f.ID)
@@ -91,11 +94,13 @@ func clusterFindings(findings []Finding) []Cluster {
 			if f.Fix != nil {
 				c.Fixes = append(c.Fixes, *f.Fix)
 			}
+			rl.ClusterMerge(string(f.Kind), f, c.ID, u.FromLine, u.ToLine)
 			merged = true
 			break
 		}
 		if !merged {
 			nc := Cluster{
+				ID:        fmt.Sprintf("C%02d", len(clusters)+1),
 				Kind:      f.Kind,
 				Severity:  f.Severity,
 				Evidence:  f.Evidence,
@@ -110,10 +115,8 @@ func clusterFindings(findings []Finding) []Cluster {
 				nc.Fixes = []FixProposal{*f.Fix}
 			}
 			clusters = append(clusters, nc)
+			rl.ClusterNew(string(f.Kind), f, nc.ID)
 		}
-	}
-	for i := range clusters {
-		clusters[i].ID = fmt.Sprintf("C%02d", i+1)
 	}
 	return clusters
 }
@@ -157,6 +160,9 @@ func (c *modelCaller) closeVerdicts(ctx context.Context, artifact string, cluste
 	var targets []*Cluster
 	for i := range clusters {
 		cl := &clusters[i]
+		id, kind, sev := cl.ID, string(cl.Kind), string(cl.Severity)
+		seats := cl.Seats
+		mech := cl.severityMech
 		switch {
 		case cl.Evidence.Rank() >= EvidenceMechanical.Rank() && cl.severityMech:
 			// Mechanical evidence confirms only when it also set the
@@ -165,17 +171,22 @@ func (c *modelCaller) closeVerdicts(ctx context.Context, artifact string, cluste
 			// into a judge-free CONFIRMED blocker.
 			cl.Verdict = VerdictConfirmed
 			cl.ClosingRule = "mechanical evidence (code gate)"
+			c.log.VerdictRule(id, kind, sev, "confirmed_mechanical", cl.ClosingRule, seats, mech)
 		case cl.Severity == SeverityMajor && absenceKind(cl.Kind) && len(cl.Seats) < 2:
 			cl.Verdict = VerdictUnverifiedSuspicion
 			cl.ClosingRule = "single seat, uncorroborated absence claim; judge skipped"
+			c.log.VerdictRule(id, kind, sev, "unverified", cl.ClosingRule, seats, mech)
 		case cl.Severity == SeverityMajor:
 			targets = append(targets, cl)
+			c.log.VerdictRule(id, kind, sev, "judge", "MAJOR cluster goes to the judge", seats, mech)
 		case len(cl.Seats) >= 2:
 			cl.Verdict = VerdictUnverifiedSuspicion
 			cl.ClosingRule = "2+ seats agree but severity is non-MAJOR; judge skipped"
+			c.log.VerdictRule(id, kind, sev, "unverified", cl.ClosingRule, seats, mech)
 		default:
 			cl.Verdict = VerdictUnverifiedSuspicion
 			cl.ClosingRule = "single seat, non-MAJOR; judge skipped"
+			c.log.VerdictRule(id, kind, sev, "unverified", cl.ClosingRule, seats, mech)
 		}
 	}
 	if len(targets) == 0 {
@@ -221,14 +232,17 @@ func survivingJudgeFailures(clusters []Cluster) []string {
 // errors — a judge failure never fabricates CONFIRMED or REJECTED.
 func (c *modelCaller) sweepFailedJudges(ctx context.Context, artifact string, targets []*Cluster, byID map[string]Finding) {
 	var sweep []*Cluster
+	var ids []string
 	for _, cl := range targets {
 		if strings.HasPrefix(cl.ClosingRule, "judge call failed:") {
 			sweep = append(sweep, cl)
+			ids = append(ids, cl.ID)
 		}
 	}
 	if len(sweep) == 0 {
 		return
 	}
+	c.log.JudgeSweep(ids)
 	select {
 	case <-ctx.Done():
 		return
@@ -255,7 +269,10 @@ func (c *modelCaller) sweepFailedJudges(ctx context.Context, artifact string, ta
 func (c *modelCaller) judgeCluster(ctx context.Context, artifact string, cl Cluster, byID map[string]Finding) (string, string) {
 	ref, err := c.cfg.JudgeRef()
 	if err != nil {
-		return string(VerdictUnverifiedSuspicion), "judge unavailable: " + err.Error()
+		out := string(VerdictUnverifiedSuspicion)
+		rule := "judge unavailable: " + err.Error()
+		c.log.JudgeResult(cl.ID, out, rule)
+		return out, rule
 	}
 	claim := buildClaim(artifact, cl, byID)
 	// The verdict JSON is validated inside the ask budget: an unparseable
@@ -280,16 +297,25 @@ func (c *modelCaller) judgeCluster(ctx context.Context, artifact string, cl Clus
 		return nil
 	})
 	if err != nil {
-		return string(VerdictUnverifiedSuspicion), "judge call failed: " + err.Error()
+		out := string(VerdictUnverifiedSuspicion)
+		rule := "judge call failed: " + err.Error()
+		c.log.JudgeResult(cl.ID, out, rule)
+		return out, rule
 	}
+	var out, rule string
 	switch strings.ToUpper(strings.TrimSpace(verdict.Verdict)) {
 	case "CONFIRMED":
-		return string(VerdictConfirmed), "anonymous judge: " + verdict.Rationale
+		out = string(VerdictConfirmed)
+		rule = "anonymous judge: " + verdict.Rationale
 	case "REJECTED":
-		return string(VerdictRejected), "anonymous judge: " + verdict.Rationale
+		out = string(VerdictRejected)
+		rule = "anonymous judge: " + verdict.Rationale
 	default:
-		return string(VerdictUnverifiedSuspicion), "judge gave no clear verdict"
+		out = string(VerdictUnverifiedSuspicion)
+		rule = "judge gave no clear verdict"
 	}
+	c.log.JudgeResult(cl.ID, out, rule)
+	return out, rule
 }
 
 // wholeArtifactMaxLines is the artifact length under which the judge

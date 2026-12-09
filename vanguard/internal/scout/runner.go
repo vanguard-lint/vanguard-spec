@@ -163,10 +163,24 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 			// Checked at the TOP of every attempt: a storm that raised the
 			// budget must not let interleaved full-token calls ride past
 			// the window too.
-			return exhaust(fmt.Errorf("rate-limit window exceeded after %d attempts: %w", attempt, lastErr), lastAnswer)
+			ans, terr := exhaust(fmt.Errorf("rate-limit window exceeded after %d attempts: %w", attempt, lastErr), lastAnswer)
+			c.log.Exhausted(seq, sessionTag, "rate-limit window exceeded", terr)
+			return ans, terr
 		}
+		// Classify once: the retry decision, the log event, and the
+		// budget math must never disagree about what happened.
+		class := "other"
+		var verr *validateAnswerErr
 		switch {
 		case isRateLimitErr(err):
+			class = "rate_limit"
+		case isEmptyErr(err):
+			class = "empty"
+		case errors.As(err, &verr):
+			class = "validation"
+		}
+		switch {
+		case class == "rate_limit":
 			// Capacity failure: extend the budget once and keep riding
 			// the storm — later attempts are what the wide budget is
 			// for, whatever errors the pool interleaves into it. The
@@ -178,38 +192,47 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 				deadline = time.Now().Add(rateLimitWindow)
 			}
 			budget = rateLimitAttempts
-		case isEmptyErr(err):
+		case class == "empty":
 			// An empty answer spends tokens and is not cured by
 			// waiting: never extend for it.
 			emptyFails++
 			if emptyFails >= emptyAttempts {
-				return exhaust(lastErr, lastAnswer)
+				ans, terr := exhaust(lastErr, lastAnswer)
+				c.log.Exhausted(seq, sessionTag, "empty-answer budget spent", terr)
+				return ans, terr
 			}
 		default:
-			var verr *validateAnswerErr
-			if errors.As(err, &verr) {
+			if class == "validation" {
 				// A malformed answer spends tokens and is not part of
 				// the storm: the tight budget applies even mid-ride,
 				// counted in its own failures.
 				validationFails++
 				if validationFails >= otherAttempts {
-					return exhaust(lastErr, lastAnswer)
+					ans, terr := exhaust(lastErr, lastAnswer)
+					c.log.Exhausted(seq, sessionTag, "validation budget spent", terr)
+					return ans, terr
 				}
 			} else if attempt+1 >= otherAttempts && budget < rateLimitAttempts {
-				return exhaust(lastErr, lastAnswer)
+				ans, terr := exhaust(lastErr, lastAnswer)
+				c.log.Exhausted(seq, sessionTag, "attempt budget spent", terr)
+				return ans, terr
 			}
 		}
+		delay := retryDelay(err, attempt)
+		c.log.Retry(seq, attempt, sessionTag, ref.Model, class, delay, budget)
 		if attempt < budget-1 {
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()
-			case <-time.After(retryDelay(err, attempt)):
+			case <-time.After(delay):
 			}
 		}
 	}
 	// Exhausted on answer validation: hand back the last raw answer so
 	// the caller can salvage valid parts — strict seat validation is a
 	// repair aid, not a veto.
+	_, terr := exhaust(lastErr, lastAnswer)
+	c.log.Exhausted(seq, sessionTag, "attempt loop exhausted", terr)
 	return exhaust(lastErr, lastAnswer)
 }
 

@@ -52,16 +52,24 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	proposals := &Proposals{}
 	root := workspaceRoot(cfg, opts.StoreDir)
 
+	// The raw process trace opens before any stage runs, so a gate-stopped
+	// run still carries a complete timeline.
+	rl := NewRunLog(opts.RunLog)
+	rl.RunStart(opts.ArtifactPath, lineCount, seatNames())
+	rl.Hits("sanitize", secretHits)
+
 	// Mechanical findings (design: mechanical, not gates): encoding and
 	// mojibake become E3 context, never blocking.
 	lint := RunLint(clean)
 	lint.Hits = append(secretHits, lint.Hits...)
 	rep.Lint = lint.Hits
+	rl.Hits("lint", lint.Hits)
 
 	// Reference check: unresolved paths become mechanical PHANTOM_REF
 	// findings without any seat vote.
 	refs := ReferenceCheck(clean, root, filepath.Dir(opts.ArtifactPath), scoutToolNames())
 	rep.Refs = refs
+	rl.Refs(len(refs.Refs)-len(refs.Unresolved), len(refs.Unresolved), refs.Unresolved)
 	mech := []Finding{}
 	for _, r := range refs.Unresolved {
 		switch r.Type {
@@ -96,8 +104,7 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	// Seats: every file gets the full council, run concurrently (bounded),
 	// each with its own tool registry so propose_fix carries the proposing
 	// seat.
-	rl := NewRunLog(opts.RunLog)
-	rl.RunStart(opts.ArtifactPath, lineCount, seatNames())
+	rl.MechFindings(mech)
 	caller := newModelCaller(cfg, nil, &usage, &errs)
 	caller.log = rl
 	ws := &workspaceTools{root: root, lint: lint, refs: refs, artifact: clean, proposals: proposals}
@@ -168,8 +175,10 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 		}
 		if serr != nil {
 			caller.recordError("%v", serr)
+			rl.SeatError(idx, string(seat), ref.Model, serr)
 			return
 		}
+		rl.SeatDone(idx, string(seat), ref.Model, found)
 		mu.Lock()
 		responded++
 		all = append(all, found...)
@@ -242,6 +251,19 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	// seven seats).
 	runPhase(func(s SeatName) bool { return s == SeatComprehension })
 	compClaim, claimIdx := firstClaim()
+	// Trace the gate's routing decision: every instance's claim state, then
+	// which branch the run takes and why.
+	var gateClaims []map[string]any
+	for i, c := range claims {
+		if c == nil {
+			continue
+		}
+		gateClaims = append(gateClaims, map[string]any{
+			"idx": i, "blocked": c.Blocked, "reason": c.Reason,
+			"paraphrase": c.Paraphrase,
+		})
+	}
+	rl.GateClaim(gateClaims)
 	// Paraphrases in roster order — one entry per responded comprehension
 	// instance, independent of goroutine completion order. Materialized
 	// right after the gate phase: a gate-stopped run returns early and
@@ -252,6 +274,11 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 		}
 	}
 	compFindings := filterSeat(all, SeatComprehension)
+	if compClaim == nil {
+		rl.GateDecision("council", -1, false, "no comprehension claim responded")
+	} else if !compClaim.Blocked {
+		rl.GateDecision("council", claimIdx, false, "claim did not block; full council proceeds")
+	}
 	if compClaim != nil && compClaim.Blocked {
 		// The gate pairs the claim with the findings of the instance
 		// that MADE it: quote and reason in the claim cluster must not
@@ -267,7 +294,7 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 		verifyQuotes(clean, gate)
 		claimCluster, stop := gateBlocked(ctx, caller, clean, gate, compClaim)
 		if stop {
-			gateClusters := clusterFindings(gate)
+			gateClusters := clusterFindings(rl, gate)
 			gateClusters = append(gateClusters, claimCluster)
 			// The run is stopping: no judge spend on the remaining
 			// clusters — mechanical evidence confirms by construction,
@@ -286,11 +313,17 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 					cl.Verdict = VerdictUnverifiedSuspicion
 					cl.ClosingRule = "council skipped at the gate; not judged"
 				}
+				caller.log.VerdictRule(cl.ID, string(cl.Kind), string(cl.Severity),
+					"gate_stop_"+string(cl.Verdict), cl.ClosingRule, cl.Seats, cl.severityMech)
 			}
 			rep.SeatsResponded = responded
 			rep.Findings = gate
 			rep.Clusters = gateClusters
 			rep.OpenMajor = openMajorCount(gateClusters)
+			rl.RunEnd(ExitCode(rep), responded, rep.SeatsTotal, len(gateClusters),
+				rep.OpenMajor, rep.Degraded, rep.ExecutionFailed, "gate judge confirmed the blocked claim")
+			errs = append(errs, "council skipped: the judge confirmed the comprehension "+
+				"seat's blocked claim; fix it and re-run to review the rest")
 			errs = append(errs, "council skipped: the judge confirmed the comprehension "+
 				"seat's blocked claim; fix it and re-run to review the rest")
 			rep.Errors = errs
@@ -347,7 +380,7 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	rep.Findings = final
 
 	// Chairman clustering + verdicts.
-	clusters := clusterFindings(final)
+	clusters := clusterFindings(rl, final)
 	caller.closeVerdicts(ctx, clean, clusters, final)
 	rep.Clusters = clusters
 	rep.OpenMajor = openMajorCount(clusters)
@@ -359,6 +392,8 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	rep.Errors = errs
 	rep.Usage = usage
 	rep.UsageByTag = caller.usageTags()
+	rl.RunEnd(ExitCode(rep), responded, rep.SeatsTotal, len(clusters),
+		rep.OpenMajor, rep.Degraded, rep.ExecutionFailed, "")
 	return rep, proposals, nil
 }
 
@@ -400,6 +435,8 @@ func gateBlocked(ctx context.Context, caller *modelCaller, artifact string, gate
 		break
 	}
 	if evidence == nil {
+		caller.log.GateDecision("council", -1, true,
+			"blocked claim carries no quotable evidence; fails closed to the council")
 		return Cluster{}, false
 	}
 	cl := Cluster{
@@ -416,6 +453,7 @@ func gateBlocked(ctx context.Context, caller *modelCaller, artifact string, gate
 	verdict, rule := caller.judgeCluster(ctx, artifact, cl, byID)
 	cl.Verdict = Verdict(verdict)
 	cl.ClosingRule = rule
+	caller.log.GateJudged(verdict, rule, verdict == string(VerdictConfirmed))
 	return cl, verdict == string(VerdictConfirmed)
 }
 
