@@ -194,6 +194,43 @@ is spent:
     a text marker): the silence is never invisible, because a review by a
     fraction of the council must not read as a clean full-council verdict.
 
+### Seat-call retries: one session, wake-up from partial thinking
+
+Every attempt of a seat call is a turn on one agent session (the
+deepseek-harness session rule): the task text is never resent in full once
+history can carry it, and the provider prompt cache sees an append-only
+prefix across attempts. Three steering shapes for a retry:
+
+- **Completed but malformed** (validation failure): the failed answer sits
+  in history right above, so the retry prompt is only the repair context
+  naming what to fix.
+- **Killed with substantial partial reasoning** (stream dead at the
+  router's ~180s cut, or a max-tokens death mid-think): the partial
+  reasoning is appended to the session as the model's own assistant
+  message and the retry prompt is only a continue instruction — the wire
+  reads `[system, user(task), assistant(draft), user(continue)]`, exactly
+  a chat session continuing a truncated reply. Once the draft is in
+  history, every later attempt of the call keeps the continue prompt:
+  resending the task would duplicate it per attempt (observed: a 503
+  storm right after a wake-up piled four full task copies onto the wire).
+  Each further truncation chains its new reasoning onto the draft
+  history, so progress accumulates across windows instead of restarting.
+- **Prompt-level fallback**: if the session append fails, the partial
+  reasoning rides inside the retry prompt itself, after the task text.
+
+This is a documented deviation from the deepseek-harness
+retract-and-reissue rule: that rule can never converge here, because the
+router kills every long stream at a fixed wall-clock mark (measured
+cross-client: 176/179/181s on scout, 181s on opencode, ~325s on a second
+provider), so a half-reply can never be replayed to completion. The
+empty-answer budget is therefore six windows, not three: with wake-up
+chaining each window's partial reasoning is the next attempt's starting
+point, so the budget buys progress, not repeated waste (measured: a
+178KB-artifact comprehension seat converged on its sixth window, the
+final one needing only ~34K chars of fresh reasoning). The budget still
+bounds instant-empty loops, and rate-limit rides and validation budgets
+are unchanged.
+
 ### Mechanical findings, not gates
 
 Mechanical checks are code-only (no model) and always run. Their hits are
@@ -457,14 +494,20 @@ traced.
     `mech_findings` (the mechanical findings they produced).
   - **Model calls**: one `call` / `turn` / `result` triple per attempt.
     `call` carries the full system and user prompt exactly as sent —
-    retries included, so the repair-context evolution replays attempt by
+    retries included, so the steering evolution replays attempt by
     attempt. `turn` carries the model's streamed reasoning text, the
     per-tool-call trace (name, arguments, result, error, duration, step —
     empty for calls that ran without tools), and the step/retry/
     finish-reason counters. `result` carries the raw answer, the error if
-    the attempt failed, an ok flag, wall-clock duration, and token usage.
-    `retry` logs every retry decision (failure class, chosen delay,
-    budget) and `exhausted` every spent attempt budget.
+    the attempt failed, an ok flag, wall-clock duration, and token usage
+    with the provider-reported cache-read volume. `retry` logs every
+    retry decision (failure class, chosen delay, budget) and `exhausted`
+    every spent attempt budget. `engine_retry` logs retries that happen
+    inside one turn (watchdog fire, empty stream, transport error in the
+    step waterfall — nothing retries silently), and `progress` reports
+    live stream activity (running reasoning/answer char counters plus the
+    active side's text tail, throttled) so a zombie stream is visible
+    mid-call instead of only after the turn event logs at stream end.
   - **Orchestration**: `seat_done` / `seat_error` per seat instance (the
     full findings list as parsed, before clustering); the comprehension
     gate (`gate_claim`, `gate_decision`, `gate_judged`); the chairman
@@ -487,7 +530,7 @@ traced.
 ### Error cases (failures of scout itself)
 
 1. Provider unreachable, rate-limited, or empty answer: the affected call is
-   retried adaptively — a class-weighted retry budget — rate-limit failures may run to 25 attempts because a rejected request costs no tokens and a shared pool’s red windows outlast any small budget; empty answers keep three attempts because they spend tokens and are not cured by waiting — waiting out a provider-stated rate-limit reset window and backing off rising for empty answers (the rising backoff applies to every error the retry classifies as empty — the engine's empty-response code and the council's own empty-answer wrapper alike — and must outlast a short congestion window, not the base delay; a disagreement between the classifier and the delay decision is a bug because the spec'd backoff then silently never fires); a retry after an empty answer says so in the prompt. Riding red windows is bounded in wall clock: the window is checked before every attempt, whatever error class the pool interleaves into the ride — malformed answers keep the tight budget (they spend tokens and are not storm artifacts), and a pool that stays red past the window fails the call, the seat's vote is discarded, and the run continues degraded. A persistent failure discards that seat's
+   retried adaptively — a class-weighted retry budget — rate-limit failures may run to 25 attempts because a rejected request costs no tokens and a shared pool’s red windows outlast any small budget; empty answers keep six windows because with wake-up steering each window chains its partial reasoning into the next attempt (the budget buys progress, not repeated waste) while still bounding instant-empty loops — waiting out a provider-stated rate-limit reset window and backing off rising for empty answers (the rising backoff applies to every error the retry classifies as empty — the engine's empty-response code and the council's own empty-answer wrapper alike — and must outlast a short congestion window, not the base delay; a disagreement between the classifier and the delay decision is a bug because the spec'd backoff then silently never fires); a retry after a killed attempt wakes the model up at session level from its preserved partial reasoning (see "Seat-call retries" above). Riding red windows is bounded in wall clock: the window is checked before every attempt, whatever error class the pool interleaves into the ride — malformed answers keep the tight budget (they spend tokens and are not storm artifacts), and a pool that stays red past the window fails the call, the seat's vote is discarded, and the run continues degraded. A persistent failure discards that seat's
    vote, records a warning, and the run continues with the remaining seats.
    If no seat at all responds, the run is an execution failure (exit 4),
    never a silent "clean".
