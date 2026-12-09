@@ -125,6 +125,8 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 	var lastErr error
 	var lastAnswer string
 	budget := otherAttempts
+	deadlineSet := false
+	var deadline time.Time
 	for attempt := 0; attempt < budget; attempt++ {
 		sessionID := fmt.Sprintf("scout-%s-%d", sessionTag, seq)
 		if attempt > 0 {
@@ -155,7 +157,16 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 		case isRateLimitErr(err):
 			// Capacity failure: extend the budget once and keep riding
 			// the storm — later attempts are what the wide budget is
-			// for, whatever errors the pool interleaves into it.
+			// for, whatever errors the pool interleaves into it. The
+			// storm still has a total wall-clock bound: a pool that
+			// stays red past the window keeps the seat's vote from
+			// hanging the whole run.
+			if !deadlineSet {
+				deadlineSet = true
+				deadline = time.Now().Add(rateLimitWindow)
+			} else if time.Now().After(deadline) {
+				return exhaust(fmt.Errorf("rate-limit window exceeded after %d attempts: %w", attempt+1, lastErr), "")
+			}
 			budget = rateLimitAttempts
 		case isEmptyErr(err):
 			// An empty answer spends tokens and is not cured by
@@ -209,6 +220,13 @@ const (
 	emptyAttempts     = 3
 	otherAttempts     = 3
 )
+
+// rateLimitWindow is the total wall clock a rate-limited call may spend
+// riding red windows: 25 attempts at the 30s delay cap could otherwise
+// stretch past 12 minutes with no end in sight. A pool that stays red this
+// long stays red for the run — the seat's vote is discarded and the run
+// continues degraded. Tests shorten it.
+var rateLimitWindow = 10 * time.Minute
 
 // rateLimitFloor spaces out retries of a rate-limited call that carried
 // no usable reset window: without it a wide attempt budget would burn out

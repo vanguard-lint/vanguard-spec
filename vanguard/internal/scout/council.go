@@ -13,6 +13,11 @@ import (
 // error kind with overlapping spans merge into one cluster (design §6).
 // Severity escalates to the strongest member rank; the quote and rationale
 // shown for the cluster come from its strongest-evidenced member.
+// maxClusterSpan caps the line width of a merged cluster span: beyond it a
+// finding clusters alone instead of absorbing overlapping members (a
+// 1..2000 span would otherwise swallow every same-kind finding).
+const maxClusterSpan = 64
+
 func clusterFindings(findings []Finding) []Cluster {
 	sorted := make([]Finding, len(findings))
 	copy(sorted, findings)
@@ -27,36 +32,50 @@ func clusterFindings(findings []Finding) []Cluster {
 		merged := false
 		for ci := range clusters {
 			c := &clusters[ci]
-			if c.Kind == f.Kind && c.Span.Overlaps(f.Span) {
-				c.Members = append(c.Members, f.ID)
-				if !containsSeat(c.Seats, f.Seat) {
-					c.Seats = append(c.Seats, f.Seat)
-				}
-				if severityRank[f.Severity] > severityRank[c.Severity] {
-					c.Severity = f.Severity
-					// Quote/rationale must come from the member that sets
-					// the severity, not from whoever raised evidence.
-					c.Quote = f.Quote
-					c.Rationale = f.Rationale
-				}
-				if f.Evidence.Rank() > c.Evidence.Rank() {
-					// Evidence rank alone must not steal the quote/rationale:
-					// they belong to the member that set the severity, so the
-					// report shows the claim the severity verdict rests on.
-					c.Evidence = f.Evidence
-				}
-				if f.Span.FromLine < c.Span.FromLine {
-					c.Span.FromLine = f.Span.FromLine
-				}
-				if f.Span.ToLine > c.Span.ToLine {
-					c.Span.ToLine = f.Span.ToLine
-				}
-				if f.Fix != nil {
-					c.Fixes = append(c.Fixes, *f.Fix)
-				}
-				merged = true
-				break
+			if !c.Span.Overlaps(f.Span) || c.Kind != f.Kind {
+				continue
 			}
+			// Span-width cap: a one wide-span finding must not absorb every
+			// narrow one of its kind into a single cluster — the union stays
+			// a reviewable excerpt, or the finding clusters alone.
+			u := c.Span
+			if f.Span.FromLine < u.FromLine {
+				u.FromLine = f.Span.FromLine
+			}
+			if f.Span.ToLine > u.ToLine {
+				u.ToLine = f.Span.ToLine
+			}
+			if u.ToLine-u.FromLine+1 > maxClusterSpan {
+				continue
+			}
+			c.Members = append(c.Members, f.ID)
+			if !containsSeat(c.Seats, f.Seat) {
+				c.Seats = append(c.Seats, f.Seat)
+			}
+			if severityRank[f.Severity] > severityRank[c.Severity] {
+				c.Severity = f.Severity
+				// Quote/rationale must come from the member that sets
+				// the severity, not from whoever raised evidence.
+				c.Quote = f.Quote
+				c.Rationale = f.Rationale
+			}
+			if f.Evidence.Rank() > c.Evidence.Rank() {
+				// Evidence rank alone must not steal the quote/rationale:
+				// they belong to the member that set the severity, so the
+				// report shows the claim the severity verdict rests on.
+				c.Evidence = f.Evidence
+			}
+			if f.Span.FromLine < c.Span.FromLine {
+				c.Span.FromLine = f.Span.FromLine
+			}
+			if f.Span.ToLine > c.Span.ToLine {
+				c.Span.ToLine = f.Span.ToLine
+			}
+			if f.Fix != nil {
+				c.Fixes = append(c.Fixes, *f.Fix)
+			}
+			merged = true
+			break
 		}
 		if !merged {
 			nc := Cluster{
