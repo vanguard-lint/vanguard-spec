@@ -170,7 +170,7 @@ judge on MAJOR clusters, report.
 | Field | Meaning |
 |---|---|
 | `lint` | mechanical hits (encoding, mojibake, unclosed fence, broken table) - evidence, never blockers |
-| `refs` | extracted references and unresolved ones (PHANTOM_REF evidence) |
+| `refs` | extracted references and unresolved ones (PHANTOM_REF evidence). Bare backticked tokens count as tool mentions only inside the artifact's own tools section; an unresolved tool mention is a MINOR mechanical finding - a seat's MAJOR claim in the same cluster still goes to the judge |
 | `findings` | raw seat findings: seat, kind, severity, evidence, span, quote, rationale, failure_scenario, optional fix |
 | `clusters` | chairman groups: verdict, kind, severity, seats, closing_rule, quote, optional fix previews |
 | `open_major` | open MAJOR cluster count (drives exit 3) |
@@ -207,8 +207,12 @@ the required framing - never edit the artifact just to silence the gate.
 failures may run to 25 attempts because a rejected request costs no tokens
 and a shared pool's red windows outlast any small budget; empty answers
 keep three attempts because they spend tokens and are not cured by waiting
-(a retry says so in the prompt). Plus one sweep retry after the council
-drains. A failure that survives leaves the cluster
+(a retry says so in the prompt). Budgets are per-class: an early storm
+cannot spend another class's retries. Riding red windows is bounded in
+wall clock — the window is checked before every attempt, and a pool that
+stays red past it fails the call, discards that seat's vote, and the run
+continues degraded. Plus one sweep retry after the council drains. A
+failure that survives leaves the cluster
 UNVERIFIED_SUSPICION and records an error - never report such a run as
 clean, never treat judge-failed clusters as rejected.
 
