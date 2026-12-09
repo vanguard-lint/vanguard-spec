@@ -210,7 +210,11 @@ blocks, generic passwords, bearer tokens, and database connection strings.
 A private key block is masked whole — the base64 body between BEGIN and END
 is the actual key material — in both its raw multiline form and the inline
 escaped-`\n` form one JSON line can carry; masking only the header would
-still ship the key to the provider. Matches are replaced with
+still ship the key to the provider. The replacement keeps the block's
+newlines so every downstream line number stays aligned with the file the
+user sees, and `read_file` redacts the whole file before any from/to window
+is cut — a window that opens inside a key block must never receive the raw
+body. Matches are replaced with
 `[REDACTED:<rule>]` before any provider sees the
 text — including workspace files seats read through tools, where the
 whole-block sweep runs before the per-rule patterns. Each redaction is
@@ -221,13 +225,15 @@ environment variables at call time and are never stored or sent in prompts.
 ### Reference check (E3)
 
 A regex sweep extracts references (`path`, `tool`) from backticked spans; a
-cheap model extraction pass is a future extension. Resolution order, all
-contained against the workspace root: an absolute path is ordinary prose
-about the wider system, not a ref into this workspace; a relative reference
-resolves against the artifact's own directory first (documents commonly
-reference siblings relatively); the artifact directory fallback follows; and
-a line that explicitly disclaims the reference ("nothing in this ...",
-"does not require ...") marks it context rather than a workspace artifact.
+cheap model extraction pass is a future extension. The artifact argument is
+the document content, so the document's own directory comes from the
+artifact path. Resolution order, all contained against the workspace root:
+an absolute path is ordinary prose about the wider system, not a ref into
+this workspace; any other reference resolves against the document's own
+directory first (documents commonly reference siblings relatively). A line
+that explicitly disclaims the reference ("nothing in this ...",
+"does not require ...") keeps the finding visible but downgrades it to
+MINOR — a phrase match must never decide a blocker in either direction.
 Unresolved references become `PHANTOM_REF` findings (E3) without
 any seat vote.
 
@@ -313,8 +319,9 @@ Evidence discipline is enforced in code, not only in prompts:
 - Quotes are verified against the artifact **inside the claimed span**;
   "12 | " prompt-style line-number prefixes are stripped first. A quote that
   exists elsewhere in the artifact is real text at the wrong location: a
-  same-size window slides across a ±3-line neighborhood of the claimed span
-  first (off-by-one spans from the model are common) and a hit rewrites the
+  same-size window slides across a ±3-line neighborhood of the claimed span,
+  tried nearest the claimed span first (off-by-one spans from the model are
+  common) and a hit rewrites the
   span in place; only when nothing nearby holds the quote is it downgraded
   to `opinion`.
 - A MAJOR finding whose evidence rank is below `quoted` is capped to MINOR
