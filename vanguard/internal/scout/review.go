@@ -53,8 +53,10 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	root := workspaceRoot(cfg, opts.StoreDir)
 
 	// The raw process trace opens before any stage runs, so a gate-stopped
-	// run still carries a complete timeline.
-	rl := NewRunLog(opts.RunLog)
+	// run still carries a complete timeline. The console tee mirrors every
+	// event as a human-readable line on stderr: who called, which model,
+	// what the model is thinking right now.
+	rl := NewRunLogTee(opts.RunLog, os.Stderr)
 	rl.RunStart(opts.ArtifactPath, lineCount, seatNames())
 	rl.Hits("sanitize", secretHits)
 

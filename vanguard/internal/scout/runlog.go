@@ -16,9 +16,10 @@ import (
 // retry decision. A log contains the sanitized artifact and every raw
 // model answer, so callers keep it out of the store and out of git.
 type RunLog struct {
-	mu  sync.Mutex
-	w   io.Writer
-	now func() time.Time // stubbed in tests
+	mu      sync.Mutex
+	w       io.Writer
+	console io.Writer        // optional human-readable mirror of every event
+	now     func() time.Time // stubbed in tests
 }
 
 // NewRunLog returns a trace writing JSON lines to w; w may be a file or
@@ -30,13 +31,28 @@ func NewRunLog(w io.Writer) *RunLog {
 	return &RunLog{w: w, now: time.Now}
 }
 
+// NewRunLogTee additionally mirrors every event to console as one
+// human-readable line (see humanEvent): who called, which model, what was
+// sent, what the tools did, what the model is thinking right now. The
+// JSONL sink stays machine-shaped; the console is for the person tailing
+// the run.
+func NewRunLogTee(w, console io.Writer) *RunLog {
+	l := NewRunLog(w)
+	if l != nil {
+		l.console = console
+	}
+	return l
+}
+
 // event writes one JSON line under the sink lock so concurrent seats do
-// not interleave bytes.
+// not interleave bytes; a console mirror, when set, receives the
+// human-readable rendering of the same event under the same lock.
 func (l *RunLog) event(fields map[string]any) {
 	if l == nil {
 		return
 	}
-	fields["ts"] = l.now().UTC().Format(time.RFC3339Nano)
+	t := l.now()
+	fields["ts"] = t.UTC().Format(time.RFC3339Nano)
 	b, err := json.Marshal(fields)
 	if err != nil {
 		return
@@ -44,6 +60,12 @@ func (l *RunLog) event(fields map[string]any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	_, _ = l.w.Write(append(b, '\n'))
+	if l.console != nil {
+		line := humanEvent(t.Local(), fields)
+		if line != "" {
+			_, _ = io.WriteString(l.console, line)
+		}
+	}
 }
 
 // RunStart opens the trace: what is being reviewed and by whom.
@@ -262,6 +284,19 @@ func (l *RunLog) Retry(seq, attempt int, tag, model, class string, delay time.Du
 	l.event(map[string]any{
 		"event": "retry", "seq": seq, "attempt": attempt, "tag": tag, "model": model,
 		"class": class, "delay_ms": delay.Milliseconds(), "budget": budget,
+	})
+}
+
+// EngineRetry records a retry that happened INSIDE the engine — the step
+// waterfall re-issuing after an idle-watchdog fire, an empty stream, or a
+// transport error within one turn. Scout-level retries already have Retry;
+// engine-level ones were invisible (a production run stared at a dead-quiet
+// log for ten minutes while the waterfall cycled through zombie streams).
+// DSH rule: nothing retries silently.
+func (l *RunLog) EngineRetry(seq int, tag, code, message string, delayMs int64) {
+	l.event(map[string]any{
+		"event": "engine_retry", "seq": seq, "tag": tag,
+		"code": code, "message": message, "delay_ms": delayMs,
 	})
 }
 
