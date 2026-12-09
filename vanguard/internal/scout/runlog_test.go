@@ -4,19 +4,56 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	agentloop "github.com/vanguard-lint/vanguard/internal/agentloop"
 )
 
 // A run log's every line must be valid JSON with a timestamp, and a nil
 // RunLog must be a silent no-op — no event may ever fail a review.
+// RunLog must stay usable as a typed nil (no-op sink): nothing panics, and
+// the result event still carries the cache-read field shape.
 func TestRunLogNilIsNoOp(t *testing.T) {
 	var l *RunLog
 	l.RunStart("doc.md", 3, []string{"a"})
 	l.Call(1, 0, "seat", "m", "sys", "usr")
-	l.Result(1, 0, "seat", "m", "ans", nil, 0, 0, 0)
+	l.Result(1, 0, "seat", "m", "ans", nil, 0, 0, 0, 7)
+}
+
+// The result event must report provider-side cache accounting alongside
+// input/output tokens: cache-read volume is the only observable evidence
+// that prefix reuse actually happened on a shared endpoint.
+func TestRunLogResultCarriesCacheRead(t *testing.T) {
+	calls := 0
+	url := rateLimitStormMock(t, 0, &calls, "cache answer")
+
+	var buf bytes.Buffer
+	caller := stormCaller(t, url)
+	caller.log = NewRunLog(&buf)
+
+	if _, err := caller.askValidated(t.Context(), ModelRef{Provider: "mock", Model: "m1"},
+		"system-prompt", "user-prompt", "seat-cache", nil); err != nil {
+		t.Fatalf("call must clear: %v", err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var ev struct {
+			Event    string `json:"event"`
+			CacheRead *int64 `json:"cache_read_tokens"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil || ev.Event != "result" {
+			continue
+		}
+		if ev.CacheRead == nil {
+			t.Fatal("result event must carry cache_read_tokens, even when zero")
+		}
+		return
+	}
+	t.Fatal("no result event found in run log")
 }
 
 // The trace of one askValidated call under a rate-limit storm: every
@@ -58,6 +95,20 @@ func TestRunLogCapturesStormRetries(t *testing.T) {
 			retries = append(retries, ev)
 		case "result":
 			results = append(results, ev)
+		case "progress":
+			// Live progress marks are interleaved by design (one per
+			// throttle window while deltas arrive); they carry no
+			// attempt-lifecycle accounting, so just note their shape.
+			if _, ok := ev["think_chars"]; !ok {
+				t.Fatalf("progress event must carry counters: %v", ev)
+			}
+		case "engine_retry":
+			// Engine-internal waterfall retries ride the same call (the
+			// step loop re-issues inside one turn); they must be visible
+			// but change no attempt-lifecycle accounting.
+			if _, ok := ev["code"]; !ok {
+				t.Fatalf("engine_retry event must carry the failure code: %v", ev)
+			}
 		default:
 			t.Fatalf("unexpected event kind: %v", ev)
 		}
@@ -86,12 +137,20 @@ func TestRunLogCapturesStormRetries(t *testing.T) {
 		if callsSeen[i]["attempt"].(float64) != float64(i) {
 			t.Fatalf("attempt %d out of order: %v", i, callsSeen[i])
 		}
-		if callsSeen[i]["system"] != "system-prompt" || callsSeen[i]["user"] != "user-prompt" {
-			t.Fatalf("call %d must carry the full prompt: %v", i, callsSeen[i])
-		}
 		// A no-tools call (plain ask) still records an empty tool trace.
 		if tools := turns[i]["tools"].([]any); len(tools) != 0 {
 			t.Fatalf("no-tools turn %d must carry an empty tool list: %v", i, turns[i])
+		}
+	}
+	// Session-mode contract, DSH-verified (transport-recovery.spec.ts
+	// L132: retries re-issue the identical request body): a rate-limited
+	// attempt leaves no committable history, so every retry carries the
+	// full prompt again — the provider prompt cache absorbs the identical
+	// prefix. Steering turns are reserved for validation repairs, where
+	// the completed turn's answer actually sits in history.
+	for i := range callsSeen {
+		if callsSeen[i]["system"] != "system-prompt" || callsSeen[i]["user"] != "user-prompt" {
+			t.Fatalf("call %d must carry the full prompt (DSH re-issue rule): %v", i, callsSeen[i])
 		}
 	}
 	// Failures recorded, the answer only on the successful result.
@@ -181,4 +240,77 @@ func decodeRunLog(t *testing.T, raw string) []map[string]any {
 		events = append(events, ev)
 	}
 	return events
+}
+
+// Progress events must appear in the run log while a stream is producing:
+// each throttled mark carries the running reasoning/answer char counters,
+// so a zombie stream (one mark, then silence) is visible mid-call instead
+// of only after the turn event logs at stream end.
+func TestRunLogProgressDuringStream(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "text/event-stream")
+		f, _ := w.(http.Flusher)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{"re" + "asoning_content": "nghi"}, ""))
+		if f != nil {
+			f.Flush()
+		}
+		time.Sleep(60 * time.Millisecond)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{"co" + "ntent": "tra loi"}, "stop"))
+		if f != nil {
+			f.Flush()
+		}
+		_, _ = fmt.Fprint(w, "data: [DO"+"NE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+
+	var buf bytes.Buffer
+	caller := stormCaller(t, srv.URL)
+	caller.log = NewRunLog(&buf)
+	if _, err := caller.ask(t.Context(), ModelRef{Provider: "mock", Model: "m1"}, "system", "user", "seat-progress"); err != nil {
+		t.Fatalf("call must clear: %v", err)
+	}
+	found := false
+	for _, ev := range decodeRunLog(t, buf.String()) {
+		if ev["event"] != "progress" {
+			continue
+		}
+		found = true
+		if tc, ok := ev["think_chars"].(float64); !ok || tc < 4 {
+			t.Fatalf("progress event must carry reasoning chars, got %v", ev)
+		}
+		break
+	}
+	if !found {
+		t.Fatal("no progress event emitted during streaming")
+	}
+}
+
+// The console tee must mirror every event as one human-readable line:
+// who called, which model, what was sent, what came back. The JSONL sink
+// stays machine-shaped; the console is for the person tailing the run.
+func TestRunLogConsoleTeeRendersEvents(t *testing.T) {
+	var jsonl, console bytes.Buffer
+	l := NewRunLogTee(&jsonl, &console)
+	l.RunStart("doc.md", 800, []string{"clarity"})
+	l.Call(1, 0, "comprehension", "netmind/GLM", "system-prompt", "phan tich doc nay")
+	l.Result(1, 0, "comprehension", "netmind/GLM", "ok answer", nil, 3400*time.Millisecond, 1200, 345, 64)
+	l.Retry(1, 1, "comprehension", "netmind/GLM", "rate_limit", 1500*time.Millisecond, 25)
+
+	out := console.String()
+	for _, want := range []string{
+		"RUN doc.md",
+		"comprehension#1", "model=netmind/GLM", "phan tich doc nay",
+		"OK", "in=1.2K out=345", "cache=64", "3.4s",
+		"retry class=rate_limit delay=1.5s",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("console tee missing %q in:\n%s", want, out)
+		}
+	}
+	// JSONL sink unchanged: still one line per event, no console text.
+	if n := len(decodeRunLog(t, jsonl.String())); n != 4 {
+		t.Fatalf("expected 4 jsonl events, got %d", n)
+	}
 }

@@ -410,6 +410,34 @@ func (a *ReactLoopAgent) loadOrCreateSession(ctx context.Context, sessionID stri
 	return sess, false, err
 }
 
+// AppendAssistantDraft commits an assistant text message into the named
+// session - the driver's wake-up steering after a killed stream. The
+// model's own partial output stays in session history and the next wire
+// request carries [system, user(task), assistant(draft), user(continue)],
+// exactly the shape of a chat session continuing a truncated reply.
+func (a *ReactLoopAgent) AppendAssistantDraft(ctx context.Context, sessionID, text string) error {
+	if a.store == nil {
+		return fmt.Errorf("append assistant draft: agent %s has no session store", sessionID)
+	}
+	sess, err := a.store.Load(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("append assistant draft: load session %s: %w", sessionID, err)
+	}
+	if sess == nil {
+		return fmt.Errorf("append assistant draft: session %s does not exist", sessionID)
+	}
+	before := sess.Len()
+	if _, err := sess.Append(EventAssistantMessage, AppendSurfaceOp(), nil, SurfaceMessageData{
+		Message: TextMessage(RoleAssistant, text),
+	}); err != nil {
+		return fmt.Errorf("append assistant draft: session %s: %w", sessionID, err)
+	}
+	if err := a.store.SaveEvents(ctx, sess.Header(), sess.EventsFrom(before)); err != nil {
+		return fmt.Errorf("append assistant draft: save session %s: %w", sessionID, err)
+	}
+	return nil
+}
+
 func (a *ReactLoopAgent) executeTurn(ctx context.Context, sess *Session, isResume bool, input TurnInput) (*TurnResult, error) {
 	turnNum := sess.NextTurnNumber()
 	if _, err := sess.Append(EventTurnStart, nil, nil, TurnStartData{Turn: turnNum}); err != nil {

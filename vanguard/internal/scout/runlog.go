@@ -312,21 +312,42 @@ func (l *RunLog) Exhausted(seq int, tag, reason string, err error) {
 // Result closes a call attempt: the raw answer, the failure if any, wall
 // clock, and the tokens the attempt consumed (accounted even on failure
 // paths, matching the usage ledger).
-func (l *RunLog) Result(seq, attempt int, tag, model, answer string, err error, d time.Duration, in, out int64) {
+func (l *RunLog) Result(seq, attempt int, tag, model, answer string, err error, d time.Duration, in, out, cacheRead int64) {
 	f := map[string]any{
-		"event":         "result",
-		"seq":           seq,
-		"attempt":       attempt,
-		"tag":           tag,
-		"model":         model,
-		"duration_ms":   d.Milliseconds(),
-		"input_tokens":  in,
-		"output_tokens": out,
-		"ok":            err == nil,
-		"answer":        answer,
+		"event":             "result",
+		"seq":               seq,
+		"attempt":           attempt,
+		"tag":               tag,
+		"model":             model,
+		"duration_ms":       d.Milliseconds(),
+		"input_tokens":      in,
+		"output_tokens":     out,
+		"cache_read_tokens": cacheRead,
+		"ok":                err == nil,
+		"answer":            answer,
 	}
 	if err != nil {
 		f["error"] = err.Error()
+	}
+	l.event(f)
+}
+
+// Progress reports live stream activity while a call is in flight: how much
+// reasoning and answer text has arrived so far, plus the tail of the active
+// stream (which side is talking and its latest text). Delta events are
+// throttled by the caller (first mark immediately, then every few seconds) —
+// a healthy long stream shows counters rising; a zombie stream (bytes flow,
+// content never comes) shows a single mark and then silence, visible without
+// waiting for the turn event that only logs at stream end.
+func (l *RunLog) Progress(seq int, tag, active string, thinkChars, contentChars int, tail string) {
+	f := map[string]any{
+		"event":         "progress",
+		"seq":           seq,
+		"tag":           tag,
+		"active":        active,
+		"think_chars":   thinkChars,
+		"content_chars": contentChars,
+		"tail":          tail,
 	}
 	l.event(f)
 }

@@ -58,10 +58,10 @@ func (c *modelCaller) withTools(tools *agentloop.ToolRegistry) *modelCaller {
 }
 
 // addUsage accounts one call under the sink lock, per tag (seat/probe/judge).
-func (c *modelCaller) addUsage(tag string, in, out int64) {
+func (c *modelCaller) addUsage(tag string, in, out, cacheRead int64) {
 	c.st.mu.Lock()
 	defer c.st.mu.Unlock()
-	c.st.usage.Add(in, out)
+	c.st.usage.Add(in, out, cacheRead)
 	if c.st.usageByTag == nil {
 		c.st.usageByTag = map[string]UsageEntry{}
 	}
@@ -69,6 +69,7 @@ func (c *modelCaller) addUsage(tag string, in, out int64) {
 	e.Calls++
 	e.InputTokens += in
 	e.OutputTokens += out
+	e.CacheReadTokens += cacheRead
 	c.st.usageByTag[tag] = e
 }
 
@@ -127,25 +128,73 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 
 	var lastErr error
 	var lastAnswer string
+	// Reasoning the last killed attempt had already produced: the wake-up
+	// material for the next attempt (resumeContext).
+	var lastPartialThink string
+	// True once the wake-up draft is committed (session append or prompt
+	// fallback): every later attempt of this call keeps the continue
+	// prompt instead of resending the task, which would duplicate it.
+	wakeUpActive := false
 	budget := otherAttempts
 	deadlineSet := false
 	var deadline time.Time
 	// Per-class failure counts: a shared attempt counter would let an
 	// early rate-limit storm spend another class's budget in one strike.
 	validationFails, emptyFails := 0, 0
+	// Session-mode (DSH rule): one agent session spans every attempt of
+	// this call. Retry turns append to the same history, so the original
+	// task is never resent in full, repair context rides in-session, and
+	// provider prompt caching sees an append-only prefix across attempts.
+	sessionID := fmt.Sprintf("scout-%s-%d", sessionTag, seq)
+	agent := c.newSessionAgent(ref, prov, key)
 	for attempt := 0; attempt < budget; attempt++ {
-		sessionID := fmt.Sprintf("scout-%s-%d", sessionTag, seq)
-		if attempt > 0 {
-			sessionID += "-retry"
-		}
-		// The retry must tell the model what went wrong (rc.7 repair
-		// context); resending the identical prompt reproduces the
-		// identical malformation.
+		// Three steering shapes for a retry. A COMPLETED-but-malformed
+		// turn steers in-session (rc.7 repair context - the failed answer
+		// is right above). A KILLED attempt with substantial partial
+		// reasoning wakes the model up at session level, exactly like a
+		// chat session continues a truncated reply: the partial draft is
+		// appended to history as the model's own assistant message and the
+		// retry prompt is only a continue instruction, so the wire is
+		// [system, user(task), assistant(draft), user(continue)] and each
+		// request window builds on the previous one. The router kills
+		// every long stream at ~180s (measured cross-client: scout
+		// 176/179/181s, opencode 181s), so DSH's retract-and-reissue rule
+		// can never converge here - this is the documented deviation. Once
+		// the draft is in the session it STAYS there: every later attempt
+		// of this call keeps the continue prompt - resending the task
+		// would duplicate it per attempt (observed: a 503-storm right
+		// after the wake-up piled four 184K-char task copies onto the
+		// wire). If the session append fails, fall back to prompt-level
+		// steering (task text + draft verbatim). Anything else resends the
+		// full prompt, whose identical prefix the provider prompt cache
+		// absorbs.
 		attemptUser := user
 		if attempt > 0 {
-			attemptUser = user + repairContext(lastErr)
+			var verr *validateAnswerErr
+			if errors.As(lastErr, &verr) {
+				attemptUser = repairContext(lastErr)
+			} else if wakeUpActive || len(lastPartialThink) >= minResumeThinkChars {
+				if len(lastPartialThink) >= minResumeThinkChars {
+					// Chain the new segment: each killed window's continued
+					// reasoning joins the draft history (the multi-truncation
+					// chat shape - every segment is the model's own message).
+					if werr := agent.AppendAssistantDraft(ctx, sessionID, lastPartialThink); werr == nil {
+						attemptUser = continuePrompt
+					} else if !wakeUpActive {
+						// Nothing in history yet: carry task + draft in the prompt.
+						attemptUser = resumeContext(user, lastPartialThink)
+					} else {
+						attemptUser = continuePrompt
+					}
+				} else {
+					// No new reasoning (instant 503 on the wake-up turn):
+					// the draft is already above, just point forward.
+					attemptUser = continuePrompt
+				}
+				wakeUpActive = true
+			}
 		}
-		answer, err := c.oneTurn(ctx, ref, prov, key, system, attemptUser, sessionID, sessionTag, seq, attempt)
+		answer, partialThink, err := c.oneTurn(ctx, ref, agent, system, attemptUser, sessionID, sessionTag, seq, attempt)
 		if err == nil && validate != nil {
 			if verr := validate(answer); verr != nil {
 				err = &validateAnswerErr{msg: verr.Error()}
@@ -156,6 +205,7 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 		}
 		lastErr = err
 		lastAnswer = answer
+		lastPartialThink = partialThink
 		if ctx.Err() != nil {
 			return "", err
 		}
@@ -193,13 +243,17 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 			}
 			budget = rateLimitAttempts
 		case class == "empty":
-			// An empty answer spends tokens and is not cured by
-			// waiting: never extend for it.
+			// An empty answer spends tokens, but with wake-up steering
+			// each window chains its partial reasoning into the next
+			// attempt - the budget buys progress, not repeated waste.
 			emptyFails++
 			if emptyFails >= emptyAttempts {
 				ans, terr := exhaust(lastErr, lastAnswer)
 				c.log.Exhausted(seq, sessionTag, "empty-answer budget spent", terr)
 				return ans, terr
+			}
+			if budget < emptyAttempts {
+				budget = emptyAttempts
 			}
 		default:
 			if class == "validation" {
@@ -248,6 +302,23 @@ func exhaust(lastErr error, lastAnswer string) (string, error) {
 	return "", lastErr
 }
 
+// minResumeThinkChars gates wake-up steering: below this the killed
+// attempt left too little reasoning to be worth replaying, so the retry
+// resends the plain prompt.
+const minResumeThinkChars = 500
+
+// continuePrompt is the wake-up user message for a session-level resume:
+// the partial draft is already in session history as the model's own
+// assistant message, so the prompt only points forward.
+const continuePrompt = "Your previous response was interrupted mid-response by a transport failure. Your partial reasoning so far is preserved above as your own draft. Continue from exactly where you left off - do not restart the task. Finish your reasoning if needed, then return ONLY the final answer in the required format."
+
+// resumeContext is the prompt-level fallback for wake-up steering, used
+// only when the session append fails: the partial reasoning rides inside
+// the retry prompt itself, after the task text.
+func resumeContext(user, think string) string {
+	return user + "\n\n---\n\nYour previous attempt was interrupted mid-response by a transport failure, after you had already produced substantial reasoning. Here is that reasoning verbatim (it may cut off mid-sentence):\n\n<thinking>\n" + think + "\n</thinking>\n\nContinue from exactly where you left off - do not restart the task. Finish your reasoning if needed, then return ONLY the final answer in the required format."
+}
+
 // retryDelay decides how long to wait before the next attempt: honor a
 // provider-stated rate-limit reset window (a fixed 300ms retry would die
 // inside the window), back off rising for empty answers, and keep the
@@ -256,11 +327,16 @@ func exhaust(lastErr error, lastAnswer string) (string, error) {
 // Attempt budgets per failure class. A rate-limited request is rejected
 // before any token is spent, so retrying it is cheap in tokens and only
 // costs wall clock; the shared pool's red windows run for minutes, which
-// is why the wide budget is measured in tens of attempts. Everything else
-// keeps the tight budget.
+// is why the wide budget is measured in tens of attempts. Empty-answer
+// windows are no longer pure waste either: with wake-up steering each
+// window's partial reasoning is chained into the next attempt (draft in
+// session history), so a long think task needs several ~180s windows
+// (measured: comprehension finished on its 6th) - hence 6. The cap still
+// bounds instant-empty loops (2 inner calls per attempt). Validation and
+// other failures keep the tight budget.
 const (
 	rateLimitAttempts = 25
-	emptyAttempts     = 3
+	emptyAttempts     = 6
 	otherAttempts     = 3
 )
 
@@ -308,6 +384,12 @@ func isRateLimitErr(err error) bool {
 // rate-limited call carries no parseable reset, back off rising for empty
 // answers, and keep the base delay for everything else. The reset wait is
 // capped so a pathological reset value cannot stall a run.
+// emptyBackoffBase scales the rising empty-answer delay (attempt 1 waits
+// one base, attempt 2 two bases, capped at 30s): a congestion window that
+// serves instantly-empty degraded streams outlasts sub-second retries, so
+// the empty class waits real seconds — tests shrink the base to run fast.
+var emptyBackoffBase = 5 * time.Second
+
 func retryDelay(err error, attempt int) time.Duration {
 	var llmErr *agentloop.LlmError
 	if errors.As(err, &llmErr) && llmErr.RetryAfter > 0 {
@@ -327,11 +409,11 @@ func retryDelay(err error, attempt int) time.Duration {
 	// congestion second (live run: three attempts spent in 3s, each
 	// answered by an instantly empty degraded stream).
 	if isEmptyErr(err) {
-		return capDelay(time.Duration(attempt+1) * 5 * time.Second)
+		return capDelay(time.Duration(attempt+1) * emptyBackoffBase)
 	}
 	var empty *emptyAnswerErr
 	if errors.As(err, &empty) {
-		return capDelay(time.Duration(attempt+1) * 5 * time.Second)
+		return capDelay(time.Duration(attempt+1) * emptyBackoffBase)
 	}
 	return 300 * time.Millisecond
 }
@@ -379,13 +461,23 @@ func repairContext(err error) string {
 	return ""
 }
 
-// oneTurn executes exactly one RunTurn against the provider and returns the
-// answer text; usage is accounted even on failure paths that received tokens.
-// The attempt is logged to the run trace before and after the turn (design
-// §Output: Run log).
-func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderConfig, key, system, user, sessionID, tag string, seq, attempt int) (string, error) {
-	c.log.Call(seq, attempt, tag, ref.Model, system, user)
-	start := time.Now()
+// continuationPrompt builds the retry turn's steering message for an
+// in-session retry: the original task lives in the session history, so the
+// retry only names what went wrong and what to produce. Validation
+// failures keep the rc.7 repair text (the failed answer is in history
+// right above); every other class gets a short re-issue instruction — a
+// rate-limited or empty attempt left nothing to repair.
+func continuationPrompt(lastErr error) string {
+	if rc := repairContext(lastErr); rc != "" {
+		return rc
+	}
+	return "The previous attempt failed before producing a usable answer. Retry the task above now and return ONLY the final answer in the required format."
+}
+
+// newSessionAgent builds the agent session one askValidated call runs on:
+// every attempt is a turn on this same session (DSH session rule), so the
+// task text is never resent in full and repair context rides in-session.
+func (c *modelCaller) newSessionAgent(ref ModelRef, prov *ProviderConfig, key string) *agentloop.ReactLoopAgent {
 	stream := agentloop.NewOpenAICompatStreamer(prov.BaseURL, key, ref.Model)
 	store := agentloop.NewMemorySessionStore()
 
@@ -419,21 +511,80 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 	} else {
 		cfg.MaxSteps = 1
 	}
+	return agentloop.NewReactLoopAgent(cfg, stream, store)
+}
 
-	agent := agentloop.NewReactLoopAgent(cfg, stream, store)
+// oneTurn runs one turn of the call's session against the provider and
+// returns the answer text plus the reasoning produced so far (wake-up
+// material when the stream is killed mid-think); usage is accounted even
+// on failure paths that received tokens. The attempt is logged to the run
+// trace before and after the turn (design §Output: Run log).
+func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, agent *agentloop.ReactLoopAgent, system, user, sessionID, tag string, seq, attempt int) (string, string, error) {
+	c.log.Call(seq, attempt, tag, ref.Model, system, user)
+	start := time.Now()
+	// Live progress trace: count reasoning/answer chars as deltas arrive,
+	// emitting throttled progress events (first delta immediately as proof
+	// of life, then at most every 5s). A stream that emits one mark and
+	// goes quiet is a zombie — visible mid-call instead of only after the
+	// turn event logs at stream end. The active-side tail rides along so
+	// the console mirror shows what the model is thinking RIGHT NOW.
+	var thinkChars, contentChars int
+	var thinkTail, contentTail string
+	// Full reasoning text of the attempt: when the stream is killed
+	// mid-think, this is the wake-up material for the next attempt
+	// (resumeContext) - progress carried across request windows.
+	var thinkAll strings.Builder
+	var lastProgress time.Time
+	firstProgress := true
 	result, err := agent.RunTurn(ctx, agentloop.TurnInput{
 		SessionID:    sessionID,
 		SystemPrompt: system,
 		Prompt:       user,
+		OnEvent: func(ev agentloop.LoopEvent) {
+			switch ev.Kind {
+			case agentloop.LoopEventRetry:
+				// Engine-internal retries (watchdog fires, empty streams,
+				// transport errors inside one turn) used to be invisible:
+				// a production run stared at a dead-quiet log for ten
+				// minutes while the step waterfall cycled through zombie
+				// streams. DSH rule: nothing retries silently.
+				c.log.EngineRetry(seq, tag, ev.Code, ev.Message, ev.DelayMs)
+				return
+			case agentloop.LoopEventStepReset:
+				c.log.EngineRetry(seq, tag, "step_reset", "partial content discarded on retry", 0)
+				return
+			case agentloop.LoopEventThinkingDelta:
+				thinkChars += len(ev.Delta)
+				thinkAll.WriteString(ev.Delta)
+				thinkTail = appendTail(thinkTail, ev.Delta)
+			case agentloop.LoopEventTextDelta:
+				contentChars += len(ev.Delta)
+				contentTail = appendTail(contentTail, ev.Delta)
+			default:
+				return
+			}
+			now := time.Now()
+			if !firstProgress && now.Sub(lastProgress) < 5*time.Second {
+				return
+			}
+			firstProgress = false
+			lastProgress = now
+			active, tail := "think", thinkTail
+			if contentChars > 0 {
+				active, tail = "answer", contentTail
+			}
+			c.log.Progress(seq, tag, active, thinkChars, contentChars, oneLine(tail, 120))
+		},
 	})
-	var in, out int64
+	var in, out, cacheRead int64
 	if result != nil {
 		// Account first: a failed turn (rate limit, mid-stream abort) still
-		// consumed tokens — executeTurn reports the running totals on its
+		// consumed tokens - executeTurn reports the running totals on its
 		// error paths, and skipping them silently skewed the per-seat report.
 		in = int64(result.Usage.InputTokens)
 		out = int64(result.Usage.OutputTokens)
-		c.addUsage(tag, in, out)
+		cacheRead = int64(result.Usage.CacheReadTokens)
+		c.addUsage(tag, in, out, cacheRead)
 	}
 	answer := ""
 	var terr error
@@ -452,8 +603,8 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 		c.log.Turn(seq, attempt, tag, ref.Model, result.Thinking, result.Steps,
 			result.Retries, string(result.FinishReason), result.ToolCalls)
 	}
-	c.log.Result(seq, attempt, tag, ref.Model, answer, terr, time.Since(start), in, out)
-	return answer, terr
+	c.log.Result(seq, attempt, tag, ref.Model, answer, terr, time.Since(start), in, out, cacheRead)
+	return answer, thinkAll.String(), terr
 }
 
 // runSeat invokes one seat instance (a seat role staffed by the given

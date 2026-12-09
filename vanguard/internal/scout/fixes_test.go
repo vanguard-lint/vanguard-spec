@@ -403,7 +403,7 @@ func TestWithToolsClonesShareSink(t *testing.T) {
 			defer wg.Done()
 			c := caller.withTools(nil)
 			for j := 0; j < 50; j++ {
-				c.addUsage("seat", 10, 5)
+				c.addUsage("seat", 10, 5, 3)
 				c.recordError("e%d-%d", i, j)
 			}
 		}(i)

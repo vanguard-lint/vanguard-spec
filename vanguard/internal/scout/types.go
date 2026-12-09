@@ -207,21 +207,28 @@ type UsageEntry struct {
 	Calls        int64 `json:"calls"`
 	InputTokens  int64 `json:"input_tokens"`
 	OutputTokens int64 `json:"output_tokens"`
+	// CacheReadTokens is provider-side prompt-cache hit volume: the
+	// billed-at-discount (or free) portion of input served from a cached
+	// prefix. Zero means the provider reported none — either no prefix
+	// reuse happened or the endpoint does not report cache accounting.
+	CacheReadTokens int64 `json:"cache_read_tokens"`
 }
 
 // UsageTotals accumulates model call accounting. Mutation happens only under
 // modelCaller's usage lock; the struct itself carries none.
 type UsageTotals struct {
-	Calls        int64 `json:"calls"`
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
+	Calls           int64 `json:"calls"`
+	InputTokens     int64 `json:"input_tokens"`
+	OutputTokens    int64 `json:"output_tokens"`
+	CacheReadTokens int64 `json:"cache_read_tokens"`
 }
 
 // Add accumulates one call's usage.
-func (u *UsageTotals) Add(in, out int64) {
+func (u *UsageTotals) Add(in, out, cacheRead int64) {
 	u.Calls++
 	u.InputTokens += in
 	u.OutputTokens += out
+	u.CacheReadTokens += cacheRead
 }
 
 // severityRank orders severities for cluster escalation.
