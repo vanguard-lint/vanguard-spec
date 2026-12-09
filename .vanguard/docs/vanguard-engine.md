@@ -108,11 +108,16 @@ the design canon stays authoritative.
   Specified by [scout](design/scout.md),
   not by a package contract.
 - `internal/agentloop` — the tool-calling loop the scout seats run on:
-  sessions, streaming, retries, and the tool surface. Model calls leave
-  `max_tokens` unset — the field is omitted from the provider request and
-  the provider applies its own ceiling; the loop hard-codes no token budget
-  (a fixed ceiling truncated reasoning models mid-JSON or returned an empty
-  visible answer on long documents). Session persistence
+  sessions, streaming, retries, and the tool surface. Model calls always
+  carry an explicit, generous `max_tokens` ceiling (default 32768, the
+  deepseek-harness catalog default) — the field is never omitted, because
+  a request without it lets the provider apply its own, often much lower,
+  default: a reasoning model then spends that whole ceiling on invisible
+  reasoning and finishes with an empty visible answer. The ceiling is a
+  floor against provider defaults, not a budget: callers may raise it per
+  request, and the loop never applies a low fixed budget (a fixed low
+  ceiling truncated reasoning models mid-JSON or returned an empty visible
+  answer on long documents). Session persistence
   follows the deepseek-harness contract: appends must continue the stored
   log contiguously and are rejected as a whole otherwise; nothing is
   dropped by seq, and a header never materializes without events.
