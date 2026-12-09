@@ -87,11 +87,11 @@ func RenderText(rep *RunReport, proposals []FixProposal) string {
 			fmt.Fprintf(&b, "  - %s\n", e)
 		}
 	}
-	fmt.Fprintf(&b, "\nmodel calls=%d input_tokens=%d output_tokens=%d\n",
-		rep.Usage.Calls, rep.Usage.InputTokens, rep.Usage.OutputTokens)
+	fmt.Fprintf(&b, "\nmodel calls=%d input_tokens=%d output_tokens=%d cache_read=%d\n",
+		rep.Usage.Calls, rep.Usage.InputTokens, rep.Usage.OutputTokens, rep.Usage.CacheReadTokens)
 	for _, tag := range sortedUsageTags(rep.UsageByTag) {
 		e := rep.UsageByTag[tag]
-		fmt.Fprintf(&b, "  %-14s calls=%d in=%d out=%d\n", tag, e.Calls, e.InputTokens, e.OutputTokens)
+		fmt.Fprintf(&b, "  %-14s calls=%d in=%d out=%d cache_read=%d\n", tag, e.Calls, e.InputTokens, e.OutputTokens, e.CacheReadTokens)
 	}
 	if rep.ExecutionFailed {
 		b.WriteString("execution FAILED: findings above are mechanical-only; exit 4\n")
