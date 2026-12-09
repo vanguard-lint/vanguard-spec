@@ -8,13 +8,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+// debugLLM emits transport diagnostics when VANGUARD_LLM_DEBUG is set.
+// Production zombie streams (bytes alive, content dead) are only diagnosable
+// with the watchdog's own account of its life: when it armed, when it fired,
+// and whether the cancel actually reached the socket. Kept behind an env flag
+// so tests and normal runs stay quiet.
+func debugLLM(format string, args ...any) {
+	if os.Getenv("VANGUARD_LLM_DEBUG") == "" {
+		return
+	}
+	log.Printf("agentloop: "+format, args...)
+}
 
 // GeneratePurpose classifies the request (main agent step vs compaction summary).
 type GeneratePurpose string
@@ -125,24 +139,35 @@ func fallbackStreamClient() *http.Client {
 	return &http.Client{Transport: streamTransport()}
 }
 
-// idleTimeoutError is the watchdog's failure: the stream went silent.
+// idleTimeoutError is the watchdog's failure: the stream stopped producing
+// semantic content.
 type idleTimeoutError struct{ idle time.Duration }
 
 func (e *idleTimeoutError) Error() string {
-	return fmt.Sprintf("stream idle: no bytes for %s", e.idle)
+	return fmt.Sprintf("stream idle timeout: no content for %s", e.idle)
 }
 
-// idleTimeoutReader wraps a stream body and tracks liveness: a watchdog
-// goroutine cancels the derived context when no bytes arrive for the idle
-// duration (fired marks it, so the failure reads as a timeout, not a user
-// abort).
+// idleTimeoutReader wraps a stream body and tracks semantic progress: the
+// watchdog cancels the derived context when no progress marker arrives for
+// the idle duration (fired marks it, so the failure reads as a timeout, not
+// a user abort). Ported from DSH idleWatchdog: the timer arms between
+// parsed iterator values; raw transport bytes that yield no event (SSE
+// keep-alive comments, blank lines, empty frames) never count as progress,
+// or a router dribbling bytes without content pins the attempt forever.
 type idleTimeoutReader struct {
 	rc    io.ReadCloser
 	idle  time.Duration
-	last  atomic.Int64 // unix nanos of the last successful read
+	last  atomic.Int64 // unix nanos of the last semantic progress marker
 	fired atomic.Bool
 	done  chan struct{}
 	once  sync.Once
+	// lastDebug throttles the progress-mark diagnostic to one line per 30s.
+	lastDebug atomic.Int64
+	// bytesProgress makes any received byte count as progress. Only the
+	// application/json fallback path sets it: the body is one opaque
+	// document read in bulk, so there is no per-event layer to mark
+	// progress with, and a slow-but-moving transfer must not be reaped.
+	bytesProgress bool
 }
 
 func newIdleTimeoutReader(rc io.ReadCloser, idle time.Duration) *idleTimeoutReader {
@@ -153,13 +178,25 @@ func newIdleTimeoutReader(rc io.ReadCloser, idle time.Duration) *idleTimeoutRead
 
 func (r *idleTimeoutReader) Read(p []byte) (int, error) {
 	n, err := r.rc.Read(p)
-	if n > 0 {
+	if n > 0 && r.bytesProgress {
 		r.last.Store(time.Now().UnixNano())
 	}
 	if err != nil {
 		r.finish()
 	}
 	return n, err
+}
+
+// progress marks semantic progress: a parsed SSE event carrying real
+// payload (content, reasoning, tool-call fragments, finish reason, usage).
+// Transport bytes that parse to nothing never reach this.
+func (r *idleTimeoutReader) progress() {
+	now := time.Now()
+	r.last.Store(now.UnixNano())
+	if now.UnixNano()-r.lastDebug.Load() > int64(30*time.Second) {
+		r.lastDebug.Store(now.UnixNano())
+		debugLLM("semantic progress mark (stream delivered payload)")
+	}
 }
 
 func (r *idleTimeoutReader) Close() error {
@@ -175,17 +212,33 @@ func (r *idleTimeoutReader) finish() {
 func watchIdle(ctx context.Context, r *idleTimeoutReader, cancel context.CancelFunc) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	debugLLM("idle watchdog armed: idle=%v", r.idle)
 	for {
 		select {
 		case <-ctx.Done():
+			debugLLM("idle watchdog exited: caller context done (fired=%v)", r.fired.Load())
 			return
 		case <-r.done:
+			debugLLM("idle watchdog exited: stream body closed (fired=%v)", r.fired.Load())
 			return
 		case <-tick.C:
 			last := time.Unix(0, r.last.Load())
-			if time.Since(last) > r.idle {
+			silent := time.Since(last)
+			if silent > r.idle {
 				r.fired.Store(true)
+				debugLLM("idle watchdog FIRED: silent=%v idle=%v — cancelling stream", silent.Round(time.Second), r.idle)
 				cancel()
+				// The read must observe the cancel; if it does not, the
+				// attempt is wedged beyond the watchdog's reach — say so
+				// loudly instead of failing silently forever.
+				go func(started time.Time) {
+					select {
+					case <-r.done:
+						debugLLM("read unblocked %v after watchdog fire", time.Since(started).Round(time.Millisecond))
+					case <-time.After(10 * time.Second):
+						debugLLM("READ STILL BLOCKED 10s AFTER WATCHDOG FIRE — cancel did not reach the socket")
+					}
+				}(time.Now())
 				return
 			}
 		}
@@ -586,11 +639,16 @@ func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequ
 	defer func() { _ = resp.Body.Close() }()
 
 	// Idle watchdog (see NewOpenAICompatStreamer): the stream must keep
-	// producing bytes; silence past c.Timeout cancels the read as a timeout.
+	// producing semantic content; silence past the bound cancels the read
+	// as a timeout. DSH-parity default (300s): generous enough for
+	// providers that hide reasoning behind a silent first-token gap, tight
+	// enough to reap zombie streams (observed: 14min of keep-alive
+	// dribble, zero content) within one retry budget.
 	idle := c.Timeout
 	if idle <= 0 {
-		idle = 120 * time.Second
+		idle = 300 * time.Second
 	}
+	debugLLM("stream attempt start: model=%s idle=%v", req.Model, idle)
 	body := newIdleTimeoutReader(resp.Body, idle)
 	watchDone := make(chan struct{})
 	go func() {
@@ -616,6 +674,9 @@ func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequ
 	// Support providers that return application/json even when stream=true was requested.
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "application/json") && !strings.Contains(ct, "text/event-stream") {
+		// One opaque document read in bulk: bytes are the only progress
+		// signal available mid-read (see idleTimeoutReader.bytesProgress).
+		body.bytesProgress = true
 		bodyBytes, readErr := io.ReadAll(io.LimitReader(body, 2*1024*1024))
 		if readErr != nil && body.fired.Load() {
 			return attempt.Finalize(&idleTimeoutError{idle: idle})
@@ -654,6 +715,9 @@ func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequ
 		if err := json.Unmarshal([]byte(data), &env); err != nil {
 			continue
 		}
+		if semanticEnvelope(&env) {
+			body.progress()
+		}
 		consumeEnvelope(attempt, &env, req.OnChunk)
 		if attempt.err != nil {
 			break
@@ -663,15 +727,50 @@ func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequ
 		// The watchdog cancelled the read: a silent stream is a timeout
 		// (retryable), never a user abort — the run did not stop reading,
 		// the endpoint stopped writing.
+		debugLLM("stream ended via watchdog fire")
 		return attempt.Finalize(&idleTimeoutError{idle: idle})
 	}
 	if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
+		debugLLM("stream read error: %v (fired=%v)", err, body.fired.Load())
 		return attempt.Finalize(err)
 	}
 	if ctx.Err() != nil {
 		return attempt.Finalize(ctx.Err())
 	}
 	return attempt.Finalize(nil)
+}
+
+// semanticEnvelope reports whether an SSE frame carries answer payload:
+// content, reasoning, tool-call fragments, a finish reason, or usage
+// accounting. Keep-alive comments and empty frames parse to nothing and
+// must not reset the idle watchdog (DSH rule: only parsed iterator values
+// count as progress). A role-only delta is deliberately not semantic:
+// routers in degraded mode emit the role frame and then stall.
+func semanticEnvelope(env *sseChunkEnvelope) bool {
+	if env == nil {
+		return false
+	}
+	if env.Usage != nil {
+		return true
+	}
+	for _, ch := range env.Choices {
+		if ch.FinishReason != "" {
+			return true
+		}
+		d := ch.Delta
+		if d.Content != "" || d.ReasoningContent != "" || d.Reasoning != "" {
+			return true
+		}
+		if ch.Message.Content != "" || ch.Message.ReasoningContent != "" {
+			return true
+		}
+		for _, tc := range d.ToolCalls {
+			if tc.ID != "" || tc.Function.Name != "" || tc.Function.Arguments != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func consumeEnvelope(attempt *AssistantStreamAttempt, env *sseChunkEnvelope, onChunk func(StreamChunk)) {
