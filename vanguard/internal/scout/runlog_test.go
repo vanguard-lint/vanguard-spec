@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	agentloop "github.com/vanguard-lint/vanguard/internal/agentloop"
 )
 
 // A run log's every line must be valid JSON with a timestamp, and a nil
@@ -42,7 +44,7 @@ func TestRunLogCapturesStormRetries(t *testing.T) {
 	}
 
 	events := decodeRunLog(t, buf.String())
-	var callsSeen, results []map[string]any
+	var callsSeen, turns, results []map[string]any
 	for _, ev := range events {
 		if ev["ts"] == "" {
 			t.Fatalf("event has no ts: %v", ev)
@@ -50,15 +52,17 @@ func TestRunLogCapturesStormRetries(t *testing.T) {
 		switch ev["event"] {
 		case "call":
 			callsSeen = append(callsSeen, ev)
+		case "turn":
+			turns = append(turns, ev)
 		case "result":
 			results = append(results, ev)
 		default:
 			t.Fatalf("unexpected event kind: %v", ev)
 		}
 	}
-	if len(callsSeen) != 3 || len(results) != 3 {
-		t.Fatalf("3 attempts expected (3 call/result pairs), got %d calls / %d results: %s",
-			len(callsSeen), len(results), buf.String())
+	if len(callsSeen) != 3 || len(turns) != 3 || len(results) != 3 {
+		t.Fatalf("3 attempts expected (call/turn/result each), got %d calls / %d turns / %d results: %s",
+			len(callsSeen), len(turns), len(results), buf.String())
 	}
 	// Each result follows its call, attempts ascend 0,1,2.
 	for i := range results {
@@ -70,6 +74,10 @@ func TestRunLogCapturesStormRetries(t *testing.T) {
 		}
 		if callsSeen[i]["system"] != "system-prompt" || callsSeen[i]["user"] != "user-prompt" {
 			t.Fatalf("call %d must carry the full prompt: %v", i, callsSeen[i])
+		}
+		// A no-tools call (plain ask) still records an empty tool trace.
+		if tools := turns[i]["tools"].([]any); len(tools) != 0 {
+			t.Fatalf("no-tools turn %d must carry an empty tool list: %v", i, turns[i])
 		}
 	}
 	// Failures recorded, the answer only on the successful result.
@@ -85,6 +93,48 @@ func TestRunLogCapturesStormRetries(t *testing.T) {
 	}
 	if final["error"] != nil {
 		t.Fatalf("successful result carries no error: %v", final)
+	}
+}
+
+// The turn event carries the engine's trace verbatim: reasoning text,
+// per-tool-call records (name, arguments, result, error), and counters —
+// so a post-mortem sees the "how" between the prompt and the answer.
+func TestRunLogTurnEvent(t *testing.T) {
+	var buf bytes.Buffer
+	l := NewRunLog(&buf)
+	l.Turn(7, 0, "implementer", "netmind/x", "suy nghĩ từng bước", 3, 1, "tool_calls",
+		[]agentloop.ToolTraceRecord{
+			{Sequence: 1, Name: "read_file", Arguments: `{"path":"doc.md"}`, Result: "line 1", DurationMs: 12, Step: 1},
+			{Sequence: 2, Name: "grep", Error: "boom", IsError: true, DurationMs: 3, Step: 2},
+		})
+
+	events := decodeRunLog(t, buf.String())
+	if len(events) != 1 {
+		t.Fatalf("one event expected, got %d", len(events))
+	}
+	ev := events[0]
+	if ev["event"] != "turn" || ev["thinking"] != "suy nghĩ từng bước" || ev["finish"] != "tool_calls" {
+		t.Fatalf("turn fields wrong: %v", ev)
+	}
+	tools, ok := ev["tools"].([]any)
+	if !ok || len(tools) != 2 {
+		t.Fatalf("tool trace must survive as an array, got %v", ev["tools"])
+	}
+	first := tools[0].(map[string]any)
+	if first["name"] != "read_file" || first["arguments"] != `{"path":"doc.md"}` || first["result"] != "line 1" {
+		t.Fatalf("tool record fields wrong: %v", first)
+	}
+	second := tools[1].(map[string]any)
+	if second["isError"] != true || second["error"] != "boom" {
+		t.Fatalf("failed tool record wrong: %v", second)
+	}
+
+	// A nil tool list still marshals as an empty array, never null.
+	buf.Reset()
+	l.Turn(8, 0, "judge", "netmind/y", "", 1, 0, "completed", nil)
+	ev = decodeRunLog(t, buf.String())[0]
+	if tools := ev["tools"].([]any); len(tools) != 0 {
+		t.Fatalf("nil tools must marshal as [], got %v", ev["tools"])
 	}
 }
 

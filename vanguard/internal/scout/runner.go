@@ -415,6 +415,10 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 			terr = &emptyAnswerErr{ref: ref.String()}
 		}
 	}
+	if result != nil {
+		c.log.Turn(seq, attempt, tag, ref.Model, result.Thinking, result.Steps,
+			result.Retries, string(result.FinishReason), result.ToolCalls)
+	}
 	c.log.Result(seq, attempt, tag, ref.Model, answer, terr, time.Since(start), in, out)
 	return answer, terr
 }

@@ -5,6 +5,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	agentloop "github.com/vanguard-lint/vanguard/internal/agentloop"
 )
 
 // RunLog records the raw process trace of one scout run as JSON lines
@@ -66,6 +68,30 @@ func (l *RunLog) Call(seq, attempt int, tag, model, system, user string) {
 		"model":   model,
 		"system":  system,
 		"user":    user,
+	})
+}
+
+// Turn records what happened inside the turn — the "how" between the
+// prompt and the answer: the model's streamed reasoning text, the
+// per-tool-call trace (name, arguments, result, error, duration, step),
+// and the step/retry/finish counters, all captured from the engine's
+// turn result without touching the engine itself.
+func (l *RunLog) Turn(seq, attempt int, tag, model, thinking string, steps, retries int, finish string, tools []agentloop.ToolTraceRecord) {
+	toolList := any(tools)
+	if tools == nil {
+		toolList = []any{}
+	}
+	l.event(map[string]any{
+		"event":    "turn",
+		"seq":      seq,
+		"attempt":  attempt,
+		"tag":      tag,
+		"model":    model,
+		"thinking": thinking,
+		"steps":    steps,
+		"retries":  retries,
+		"finish":   finish,
+		"tools":    toolList,
 	})
 }
 
