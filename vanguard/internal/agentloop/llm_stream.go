@@ -535,21 +535,24 @@ type sseChunkEnvelope struct {
 	} `json:"error"`
 }
 
+// StreamAttempt runs one streaming completion. An empty completion is NOT
+// rescued by a second transport: DSH's adapter is streaming-only and its
+// transport-recovery contract re-issues the same wire on a content-less
+// completion ("retries a wire-valid content-less completion without
+// committing an empty message"). The removed non-stream fallback waited for
+// response headers that arrive only after the whole generation — a router
+// that accepts the connection and never responds held each attempt blind
+// for the full timeout, twice in one production run (09:33→09:43,
+// 09:46→09:56), invisible to every observer. The classified EMPTY_RESPONSE
+// now flows to the existing retry chain, where every attempt is a protected
+// streaming read (idle watchdog) and every retry is visible.
 func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequest) StreamAttemptResult {
-	attempt := NewAssistantStreamAttempt()
-	if !c.Configured() {
-		return StreamAttemptResult{
-			FinishReason: FinishError,
-			Error:        &LlmError{Code: ErrCodeInvalidCredential, Message: "LLM endpoint, key, or model is not configured"},
-		}
-	}
+	return c.streamAttempt(ctx, req)
+}
 
-	model := req.Model
-	if model == "" {
-		model = c.Model
-	}
-	wireMsgs := make([]wireChatMessage, 0, len(req.Messages))
-	for _, m := range req.Messages {
+func wireMessages(msgs []Message) []wireChatMessage {
+	wireMsgs := make([]wireChatMessage, 0, len(msgs))
+	for _, m := range msgs {
 		if m.Role == RoleTool {
 			wireMsgs = append(wireMsgs, wireChatMessage{
 				Role:       string(RoleTool),
@@ -581,29 +584,52 @@ func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequ
 			ToolCalls: tcs,
 		})
 	}
+	return wireMsgs
+}
+
+// chatPayload marshals the wire request; stream selects the transport mode.
+// The non-stream variant drops stream_options entirely — usage arrives in
+// the completion body, and the field is meaningless without SSE.
+func (c *OpenAICompatStreamer) chatPayload(req StreamRequest, stream bool) ([]byte, error) {
+	model := req.Model
+	if model == "" {
+		model = c.Model
+	}
 	temp := req.Temperature
 	if temp == nil {
 		temp = c.Temperature
 	}
-
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = defaultMaxTokens
 	}
-
 	payload := wireChatRequest{
 		Model:           model,
-		Messages:        wireMsgs,
-		Stream:          true,
-		StreamOptions:   &wireStreamOptions{IncludeUsage: true},
+		Messages:        wireMessages(req.Messages),
+		Stream:          stream,
 		MaxTokens:       maxTokens,
 		Temperature:     temp,
 		ReasoningEffort: gatewayEffort(req.ReasoningEffort),
 	}
+	if stream {
+		payload.StreamOptions = &wireStreamOptions{IncludeUsage: true}
+	}
 	for _, t := range req.Tools {
 		payload.Tools = append(payload.Tools, wireToolDef{Type: "function", Function: t})
 	}
-	raw, err := json.Marshal(payload)
+	return json.Marshal(payload)
+}
+
+func (c *OpenAICompatStreamer) streamAttempt(ctx context.Context, req StreamRequest) StreamAttemptResult {
+	attempt := NewAssistantStreamAttempt()
+	if !c.Configured() {
+		return StreamAttemptResult{
+			FinishReason: FinishError,
+			Error:        &LlmError{Code: ErrCodeInvalidCredential, Message: "LLM endpoint, key, or model is not configured"},
+		}
+	}
+
+	raw, err := c.chatPayload(req, true)
 	if err != nil {
 		return StreamAttemptResult{
 			FinishReason: FinishError,
