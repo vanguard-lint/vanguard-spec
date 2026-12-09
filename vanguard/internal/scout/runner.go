@@ -319,9 +319,19 @@ func retryDelay(err error, attempt int) time.Duration {
 	if isRateLimitErr(err) {
 		return rateLimitFloor
 	}
+	// Both empty shapes must back off identically: the classification and
+	// the delay decision once disagreed (askValidated classifies the
+	// engine's EMPTY_RESPONSE LlmError as empty, while this check only
+	// matched scout's own emptyAnswerErr wrapper) and every empty retry
+	// rode the 300ms default — burning the whole empty budget inside one
+	// congestion second (live run: three attempts spent in 3s, each
+	// answered by an instantly empty degraded stream).
+	if isEmptyErr(err) {
+		return capDelay(time.Duration(attempt+1) * 5 * time.Second)
+	}
 	var empty *emptyAnswerErr
 	if errors.As(err, &empty) {
-		return time.Duration(attempt+1) * time.Second
+		return capDelay(time.Duration(attempt+1) * 5 * time.Second)
 	}
 	return 300 * time.Millisecond
 }

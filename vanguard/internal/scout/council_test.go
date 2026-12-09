@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/vanguard-lint/vanguard/internal/agentloop"
 )
 
 func mkFinding(id, seat string, kind ErrorKind, sev Severity, ev EvidenceLevel, span LineSpan) Finding {
@@ -368,11 +370,17 @@ func TestRetryDelayHonorsResetWindow(t *testing.T) {
 	if got := retryDelay(fmt.Errorf("[RATE_LIMIT status=503] (reset after 999s)"), 0); got != 30*time.Second {
 		t.Fatalf("pathological reset must be capped at 30s, got %s", got)
 	}
-	if got := retryDelay(&emptyAnswerErr{ref: "m"}, 0); got != 1*time.Second {
-		t.Fatalf("empty answer first retry must be 1s, got %s", got)
+	if got := retryDelay(&emptyAnswerErr{ref: "m"}, 0); got != 5*time.Second {
+		t.Fatalf("empty answer first retry must be 5s, got %s", got)
 	}
-	if got := retryDelay(&emptyAnswerErr{ref: "m"}, 1); got != 2*time.Second {
-		t.Fatalf("empty answer second retry must be 2s, got %s", got)
+	if got := retryDelay(&emptyAnswerErr{ref: "m"}, 1); got != 10*time.Second {
+		t.Fatalf("empty answer second retry must be 10s, got %s", got)
+	}
+	// The engine's EMPTY_RESPONSE LlmError must back off identically to
+	// scout's emptyAnswerErr wrapper — the classification and the delay
+	// once disagreed and every empty retry rode the 300ms default.
+	if got := retryDelay(&agentloop.LlmError{Code: agentloop.ErrCodeEmptyResponse, Message: "empty"}, 0); got != 5*time.Second {
+		t.Fatalf("engine EMPTY_RESPONSE must back off like emptyAnswerErr, got %s", got)
 	}
 	if got := retryDelay(fmt.Errorf("connection refused"), 0); got != 300*time.Millisecond {
 		t.Fatalf("plain errors keep the base delay, got %s", got)
