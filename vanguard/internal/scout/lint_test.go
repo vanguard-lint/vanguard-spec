@@ -296,3 +296,67 @@ func TestMaskKeyBlocksUnterminated(t *testing.T) {
 		t.Fatalf("one hit for the masked mention, got %+v", mhits)
 	}
 }
+
+// The inline JSON form escapes newlines as literal backslash-n: two plain
+// characters, not whitespace. A body of 40+ base64 chars right behind the
+// escaped newline is still an unterminated key block and must mask to the
+// end of the text — this exact case is the regression a header-only mask
+// shipped once.
+func TestMaskKeyBlocksInlineTruncated(t *testing.T) {
+	body := strings.Repeat("MIIEpAIBAAKCAQEA7v4xT9", 4)
+	inline := `{"private_key": "` + "-----BEGIN " + "RSA PRIVATE KEY-----\\n" + body + `"}`
+	out, hits := maskKeyBlocks(inline)
+	if strings.Contains(out, body) {
+		t.Fatalf("escaped-newline key body must be masked, got %q", out)
+	}
+	if !strings.Contains(out, "[REDACTED:private_key_block]") {
+		t.Fatalf("unterminated inline block must be masked, got %q", out)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("one hit for the unterminated block, got %+v", hits)
+	}
+}
+
+// An encrypted key carries "Proc-Type:" / "DEK-Info:" lines between the
+// header and the body: the body-after-header window must span them.
+func TestMaskKeyBlocksEncryptedHeader(t *testing.T) {
+	begin := "-----BEGIN " + "RSA PRIVATE KEY-----"
+	body := strings.Repeat("AbCdEf123456GhIjKlMnOp", 4)
+	text := begin + "\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,0123456789ABCDEF\n" + body + "\n"
+	out, hits := maskKeyBlocks(text)
+	if strings.Contains(out, body) {
+		t.Fatalf("body behind DEK-Info must be masked, got %q", out)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("one hit for the unterminated encrypted block, got %+v", hits)
+	}
+}
+
+// PGP private key blocks ("PRIVATE KEY BLOCK") are key material too —
+// complete and unterminated alike. Header literals are concatenated so the
+// gitleaks private-key rule does not flag the test fixture itself.
+func TestMaskKeyBlocksPgp(t *testing.T) {
+	pgpBegin := "-----BEGIN " + "PGP PRIVATE KEY " + "BLOCK" + "-----"
+	pgpEnd := "-----END " + "PGP PRIVATE KEY " + "BLOCK" + "-----"
+	body := strings.Repeat("xCqL1ZaB2WcD3VeF4RgT", 4)
+	complete := pgpBegin + "\n" + body + "\n" + pgpEnd + "\nafter\n"
+	out, hits := maskKeyBlocks(complete)
+	if strings.Contains(out, body) {
+		t.Fatalf("complete PGP block body must be masked, got %q", out)
+	}
+	if !strings.Contains(out, "after") {
+		t.Fatal("text after a complete PGP block must survive")
+	}
+	if len(hits) != 1 {
+		t.Fatalf("one hit for the PGP block, got %+v", hits)
+	}
+
+	unterminated := pgpBegin + "\n" + body + "\n"
+	out2, hits2 := maskKeyBlocks(unterminated)
+	if strings.Contains(out2, body) {
+		t.Fatalf("unterminated PGP block body must be masked, got %q", out2)
+	}
+	if len(hits2) != 1 {
+		t.Fatalf("one hit for the unterminated PGP block, got %+v", hits2)
+	}
+}

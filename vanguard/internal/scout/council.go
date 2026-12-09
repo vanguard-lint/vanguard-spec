@@ -9,15 +9,16 @@ import (
 	"time"
 )
 
-// clusterFindings is the chairman (code, not a model): findings of the same
-// error kind with overlapping spans merge into one cluster (design §6).
-// Severity escalates to the strongest member rank; the quote and rationale
-// shown for the cluster come from its strongest-evidenced member.
 // maxClusterSpan caps the line width of a merged cluster span: beyond it a
 // finding clusters alone instead of absorbing overlapping members (a
 // 1..2000 span would otherwise swallow every same-kind finding).
 const maxClusterSpan = 64
 
+// clusterFindings is the chairman (code, not a model): findings of the same
+// error kind with overlapping spans merge into one cluster (design §6).
+// Severity escalates to the strongest member rank; the quote and rationale
+// shown for the cluster come from the member that SET the severity, not
+// from whoever raised the strongest evidence.
 func clusterFindings(findings []Finding) []Cluster {
 	sorted := make([]Finding, len(findings))
 	copy(sorted, findings)
