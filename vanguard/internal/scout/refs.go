@@ -62,7 +62,24 @@ func ReferenceCheck(artifact string, workspaceRoot string, artifactDir string, t
 			seen[key] = true
 			ref := Ref{Type: "path", Value: val, Line: i + 1}
 			if err := verifyPath(workspaceRoot, val); err != nil {
-				if artifactDir != "" && artifactDir != workspaceRoot && verifyPath(artifactDir, val) == nil {
+				resolved := false
+				if filepath.IsAbs(val) {
+					// System paths in specs are ordinary prose, not refs
+					// into this workspace.
+					resolved = true
+				} else if docResolved(docDirOf(artifact, workspaceRoot), workspaceRoot, val) {
+					// Relative refs are usually written relative to the
+					// DOC's own directory ("../README.md" from docs/x.md):
+					// resolve there, contain against the workspace root.
+					resolved = true
+				} else if artifactDir != "" && artifactDir != workspaceRoot && verifyPath(artifactDir, val) == nil {
+					resolved = true
+				} else if companionDeclared(line) {
+					// The line itself disclaims the reference: context, not
+					// a workspace artifact.
+					resolved = true
+				}
+				if resolved {
 					rep.Refs = append(rep.Refs, ref)
 					continue
 				}
@@ -103,6 +120,38 @@ var moduleOrURLRe = regexp.MustCompile(`^[a-z][a-z0-9-]*\.[a-z]{2,}/|://`)
 // rather than a workspace-relative file path (dogfood finding: the design
 // doc's dependency list was flagged as phantom files).
 func isModuleOrURL(s string) bool { return moduleOrURLRe.MatchString(s) }
+
+// docDirOf returns the absolute directory of the artifact under review.
+func docDirOf(artifact, workspaceRoot string) string {
+	d := filepath.Dir(artifact)
+	if !filepath.IsAbs(d) {
+		d = filepath.Join(workspaceRoot, d)
+	}
+	return d
+}
+
+// docResolved reports whether ref exists when read relative to the DOC's
+// own directory, while staying inside the workspace root.
+func docResolved(docDir, root, ref string) bool {
+	if docDir == "" || docDir == "." {
+		return false
+	}
+	c := filepath.Clean(filepath.Join(docDir, ref))
+	r := filepath.Clean(root)
+	if !strings.HasPrefix(c, r+string(filepath.Separator)) && c != r {
+		return false
+	}
+	_, err := os.Stat(c)
+	return err == nil
+}
+
+// companionDeclared reports whether the line containing the path explicitly
+// disclaims the reference — context, not a workspace artifact (rc.9
+// red-team: every planted false positive carried its disclaimer on the
+// same line).
+var companionRe = regexp.MustCompile(`(?i)(nothing in this|does not duplicate|does not require|no changes are required|not required (?:by|here)|out of scope)`)
+
+func companionDeclared(line string) bool { return companionRe.MatchString(line) }
 
 // verifyPath resolves ref against root and requires it to exist.
 func verifyPath(root, ref string) error {

@@ -46,7 +46,6 @@ func DefaultAgentConfig() AgentConfig {
 	return AgentConfig{
 		Provider:         "openai-compat",
 		Model:            "netmind/zai-org/GLM-5.3-Flash",
-		MaxTokens:        4096,
 		MaxSteps:         8,
 		SystemUpdateMode: SystemUpdateHead,
 		Retry:            DefaultRetryPolicy(),
@@ -159,9 +158,8 @@ func (a *ReactLoopAgent) effort() string {
 }
 
 func NewReactLoopAgent(cfg AgentConfig, streamer LLMStreamer, store SessionStore) *ReactLoopAgent {
-	if cfg.MaxTokens <= 0 {
-		cfg.MaxTokens = 4096
-	}
+	// MaxTokens 0 = field omitted from the provider request (json omitempty):
+	// the provider applies its own default ceiling. No client-side constant.
 	if cfg.MaxSteps <= 0 {
 		cfg.MaxSteps = 8
 	}

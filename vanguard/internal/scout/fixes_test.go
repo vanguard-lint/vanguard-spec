@@ -177,24 +177,35 @@ func TestSeatEvidenceCappedAtQuoted(t *testing.T) {
 }
 
 func TestVerifyQuotesSpanCheck(t *testing.T) {
-	artifact := "line one\nnever delete files\nline three\nline four\n"
+	artifact := "line one\nnever delete files\nline three\nline four\nline five\n" +
+		"line six\nline seven\nline eight\nline nine\nline ten\nFAR-QUOTED-TOKEN\nline twelve\n"
 	findings := []Finding{
-		// Quote real but placed on the wrong span → opinion.
+		// Quote real but span off by one → re-placed, evidence stays quoted.
 		{Quote: "never delete files", Evidence: EvidenceQuoted, Span: LineSpan{3, 4}},
 		// Quote inside its span → stays quoted.
 		{Quote: "never delete files", Evidence: EvidenceQuoted, Span: LineSpan{1, 3}},
 		// Prompt-style "2 | " prefix copied back must still match.
 		{Quote: "2 | never delete files", Evidence: EvidenceQuoted, Span: LineSpan{1, 2}},
+		// Real text but far outside the claimed span (+/-3 window misses) → opinion.
+		{Quote: "FAR-QUOTED-TOKEN", Evidence: EvidenceQuoted, Span: LineSpan{2, 3}},
+		// Text that exists nowhere in the artifact → opinion.
+		{Quote: "GHOST-TEXT-NOWHERE", Evidence: EvidenceQuoted, Span: LineSpan{1, 2}},
 	}
 	verifyQuotes(artifact, findings)
-	if findings[0].Evidence != EvidenceOpinion {
-		t.Fatalf("quote outside span must downgrade, got %s", findings[0].Evidence)
+	if findings[0].Evidence != EvidenceQuoted || findings[0].Span.FromLine != 1 || findings[0].Span.ToLine != 2 {
+		t.Fatalf("nearby real quote must re-place span, got %s span %+v", findings[0].Evidence, findings[0].Span)
 	}
 	if findings[1].Evidence != EvidenceQuoted {
 		t.Fatalf("quote inside span must keep evidence, got %s", findings[1].Evidence)
 	}
 	if findings[2].Evidence != EvidenceQuoted || findings[2].Quote != "never delete files" {
 		t.Fatalf("line-number prefix must be stripped, got %q / %s", findings[2].Quote, findings[2].Evidence)
+	}
+	if findings[3].Evidence != EvidenceOpinion {
+		t.Fatalf("real quote far outside the +/-3 window must downgrade, got %s", findings[3].Evidence)
+	}
+	if findings[4].Evidence != EvidenceOpinion {
+		t.Fatalf("quote absent from the artifact must downgrade, got %s", findings[4].Evidence)
 	}
 }
 

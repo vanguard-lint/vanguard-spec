@@ -326,15 +326,15 @@ func (c *modelCaller) oneTurn(ctx context.Context, ref ModelRef, prov *ProviderC
 	cfg.Retry.MaxRetries = 1
 	cfg.Retry.InitialDelay = 1 * time.Millisecond
 	cfg.Retry.MaxDelay = 1 * time.Millisecond
-	// Reasoning models spend output budget before the JSON answer; 4096
-	// truncates mid-JSON (GLM-5.3-Flash via 9Router) and 8192 consumes the
-	// whole budget on thinking alone (MiniMax-M3), returning an empty
-	// content with ~8k reasoning tokens spent. Even 16384 still exhausts
-	// on the same model's deepest thinking runs (rc.7 bench: the only
-	// remaining seat silences were EMPTY_RESPONSE pairs), so the ceiling
-	// moves to 24576 — an empty answer is not cured by retrying, only by
-	// leaving room for the visible answer.
-	cfg.MaxTokens = 24576
+	// MaxTokens stays unset: 0 means the field is omitted from the
+	// provider request (wireChatRequest max_tokens omitempty), so the
+	// provider applies its own ceiling — same semantics as the DSH
+	// agent-loop reference (agent.ts: "maxTokens === undefined ? {} :
+	// { maxTokens}"). The previous hard-coded ceilings (4096, then
+	// rc.8's 24576) sat inside the operating range of long documents:
+	// reasoning models spend output budget before the JSON answer, so a
+	// fixed cap truncated mid-JSON or returned an empty visible answer
+	// (rc.6-rc.9 red-team: EMPTY_RESPONSE on every fixture of 90+ lines).
 	if c.tools != nil {
 		// Tool-using calls need room for tool rounds before the final answer;
 		// MaxSteps=1 would end the turn on the first tool call (empty answer).
@@ -433,13 +433,20 @@ func parseFindingsMode(answer, seat string, lineCount int, strict bool) ([]Findi
 		return nil, nil, nil, fmt.Errorf("seat %s: %w", seat, err)
 	}
 	var parsed struct {
-		Findings      []Finding `json:"findings"`
-		Paraphrase    string    `json:"paraphrase"`
-		Blocked       bool      `json:"blocked"`
-		BlockedReason string    `json:"blocked_reason"`
+		Findings      *[]Finding `json:"findings"`
+		Paraphrase    string     `json:"paraphrase"`
+		Blocked       bool       `json:"blocked"`
+		BlockedReason string     `json:"blocked_reason"`
 	}
 	if err := decodeLenient(raw, &parsed); err != nil {
 		return nil, nil, nil, fmt.Errorf("seat %s: %w", seat, err)
+	}
+	// A missing findings key is malformed, not "clean": extractJSON may
+	// return a balanced INNER object of a truncated answer, and decoding
+	// that into the wrapper silently yields zero findings. Error here so
+	// the repair-context retry can fix the shape.
+	if parsed.Findings == nil {
+		return nil, nil, nil, fmt.Errorf("seat %s: answer JSON has no findings array", seat)
 	}
 	var out []Finding
 	var warnings []string
@@ -454,7 +461,7 @@ func parseFindingsMode(answer, seat string, lineCount int, strict bool) ([]Findi
 			Reason:     strings.TrimSpace(parsed.BlockedReason),
 		}
 	}
-	for i, f := range parsed.Findings {
+	for i, f := range *parsed.Findings {
 		f.Seat = seat
 		// Seats may claim at most quoted evidence: mechanical and reproduced
 		// are reserved for code gates (lint, refs, probe). A seat writing
