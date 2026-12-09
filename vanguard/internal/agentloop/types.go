@@ -97,6 +97,12 @@ type TokenUsage struct {
 	OutputTokens    int `json:"outputTokens,omitempty"`
 	TotalTokens     int `json:"totalTokens,omitempty"`
 	ReasoningTokens int `json:"reasoningTokens,omitempty"`
+	// CacheRead/Write report provider-side prompt-cache accounting
+	// (openai-compat: prompt_tokens_details.cached_tokens). Read saves
+	// input billing on shared prefixes; write is Anthropic-shaped and
+	// stays zero on openai-compat paths.
+	CacheReadTokens  int `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int `json:"cacheWriteTokens,omitempty"`
 }
 
 // Add accumulates usage metrics from another TokenUsage struct.
@@ -112,6 +118,8 @@ func (u *TokenUsage) Add(other *TokenUsage) {
 		u.TotalTokens += other.InputTokens + other.OutputTokens
 	}
 	u.ReasoningTokens += other.ReasoningTokens
+	u.CacheReadTokens += other.CacheReadTokens
+	u.CacheWriteTokens += other.CacheWriteTokens
 }
 
 // FinishReasonKind classifies how a model completion ended.

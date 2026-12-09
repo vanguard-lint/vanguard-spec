@@ -51,7 +51,7 @@ func TestSSEStreamingNoToolsWithGLMThinking(t *testing.T) {
 			`{"choices":[{"delta":{"reasoning_content":"Phân tích nguồn [M1]..."}}]}`,
 			`{"choices":[{"delta":{"content":"Xin chào Minh, "}}]}`,
 			`{"choices":[{"delta":{"content":"em nên ôn [M1] Đệ quy trước."},"finish_reason":"stop"}]}`,
-			`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":45,"total_tokens":165,"completion_tokens_details":{"reasoning_tokens":20}}}`,
+			`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":45,"total_tokens":165,"completion_tokens_details":{"reasoning_tokens":20},"prompt_tokens_details":{"cached_tokens":64}}}`,
 		}
 		for _, c := range chunks {
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", c)
@@ -90,6 +90,9 @@ func TestSSEStreamingNoToolsWithGLMThinking(t *testing.T) {
 	}
 	if res.Usage.InputTokens != 120 || res.Usage.ReasoningTokens != 20 {
 		t.Fatalf("unexpected token usage: %+v", res.Usage)
+	}
+	if res.Usage.CacheReadTokens != 64 {
+		t.Fatalf("cached input tokens must surface in usage, got %+v", res.Usage)
 	}
 	if res.Retries != 0 || res.Steps != 1 {
 		t.Fatalf("unexpected counts: steps=%d retries=%d", res.Steps, res.Retries)

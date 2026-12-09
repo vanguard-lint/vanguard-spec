@@ -527,6 +527,9 @@ type sseChunkEnvelope struct {
 		CompletionTokensDetails *struct {
 			ReasoningTokens int `json:"reasoning_tokens"`
 		} `json:"completion_tokens_details"`
+		PromptTokensDetails *struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
@@ -832,6 +835,9 @@ func consumeEnvelope(attempt *AssistantStreamAttempt, env *sseChunkEnvelope, onC
 		}
 		if env.Usage.CompletionTokensDetails != nil {
 			u.ReasoningTokens = env.Usage.CompletionTokensDetails.ReasoningTokens
+		}
+		if env.Usage.PromptTokensDetails != nil {
+			u.CacheReadTokens = env.Usage.PromptTokensDetails.CachedTokens
 		}
 		emit(StreamChunk{Usage: u})
 	}
