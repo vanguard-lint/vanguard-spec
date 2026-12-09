@@ -55,18 +55,25 @@ var secretPatterns = []struct {
 // keyBlockRe matches PEM key blocks including the escaped-\n inline form
 // ("private_key": "-----BEGIN ... \nMIIE..."): the base64 body between
 // BEGIN and END is the actual key material — masking only the header would
-// still ship the key to the provider.
-var keyBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\n|[^-])*?-----END [A-Z ]*PRIVATE KEY-----`)
+// still ship the key to the provider. [\s\S] spans the body so headers with
+// dashes (an encrypted key's "DEK-Info: ...") cannot break the match.
+var keyBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`)
 
 // maskKeyBlocks replaces every key block (raw multiline or inline) with a
-// redaction marker and reports one hit per block.
+// redaction marker and reports one hit per block. The replacement keeps the
+// block's newlines so downstream line numbers (findings, lint hits, fix
+// proposals) stay aligned with the file the user sees; FindAllStringIndex
+// locates each block, because two identical blocks would both index-match
+// the first occurrence.
 func maskKeyBlocks(s string) (string, []LintHit) {
 	var hits []LintHit
-	out := keyBlockRe.ReplaceAllStringFunc(s, func(m string) string {
-		line := 1 + strings.Count(s[:strings.Index(s, m)], "\n")
+	for _, loc := range keyBlockRe.FindAllStringIndex(s, -1) {
+		line := 1 + strings.Count(s[:loc[0]], "\n")
 		hits = append(hits, LintHit{Gate: CheckSecrets, Line: line, Rule: "private_key_block",
 			Severity: SeverityInfo, Detail: "secret-shaped text redacted before model calls"})
-		return "[REDACTED:private_key_block]"
+	}
+	out := keyBlockRe.ReplaceAllStringFunc(s, func(m string) string {
+		return "[REDACTED:private_key_block]" + strings.Repeat("\n", strings.Count(m, "\n"))
 	})
 	return out, hits
 }

@@ -77,9 +77,9 @@ func isSensitivePath(rel string) bool {
 func redactSecrets(s string) string {
 	// Whole-block masking first: tool output may carry a PEM block (raw or
 	// inline escaped-\n); the header-only pattern below would leak the body.
-	if keyBlockRe.MatchString(s) {
-		s = keyBlockRe.ReplaceAllLiteralString(s, "[REDACTED:private_key_block]")
-	}
+	// maskKeyBlocks keeps newline counts, so callers that slice by line
+	// stay aligned with the file the user sees.
+	s, _ = maskKeyBlocks(s)
 	for _, sp := range secretPatterns {
 		s = sp.re.ReplaceAllStringFunc(s, func(m string) string {
 			return "[REDACTED:" + sp.name + "]"
@@ -247,7 +247,12 @@ func (t readFileTool) Execute(_ context.Context, args json.RawMessage) (string, 
 	if !utf8Valid(data) {
 		return "", fmt.Errorf("%s is not valid UTF-8 text", in.Path)
 	}
-	lines := strings.Split(string(data), "\n")
+	// Redact the WHOLE file before any from/to slicing: a window that opens
+	// inside a PEM key block (no BEGIN line in view) would otherwise hand
+	// the seat the raw key body. Newlines are preserved by the masking, so
+	// the requested line range still lines up with the user's file.
+	red := redactSecrets(string(data))
+	lines := strings.Split(red, "\n")
 	from, to := in.FromLine, in.ToLine
 	if from < 1 {
 		from = 1
@@ -259,7 +264,7 @@ func (t readFileTool) Execute(_ context.Context, args json.RawMessage) (string, 
 	for i := from; i <= to; i++ {
 		fmt.Fprintf(&b, "%4d | %s\n", i, lines[i-1])
 	}
-	return redactSecrets(b.String()), nil
+	return b.String(), nil
 }
 
 type listDirTool struct{ w *workspaceTools }
