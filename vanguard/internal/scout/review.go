@@ -583,7 +583,7 @@ func verifyOneQuote(norm string, lines []string, f *Finding) {
 		// same-size window around the claimed one (LLM off-by-one is
 		// common); only downgrade to opinion when nothing nearby holds
 		// the quote.
-		if !relocateSpan(lines, f, q) {
+		if !relocateSpan(lines, f, q) && !relocateUnique(lines, f, q) {
 			f.Evidence = EvidenceOpinion // real text, wrong location
 		}
 	}
@@ -629,6 +629,44 @@ func relocateSpan(lines []string, f *Finding, q string) bool {
 		}
 	}
 	return false
+}
+
+// relocateUnique is the whole-artifact fallback of the two-tier re-place
+// rule: seats routinely emit degenerate spans (line 1) whose quotes sit
+// mid-document, and the ±3-line neighborhood cannot reach them. The quote
+// itself is the anti-fabrication evidence, so a real quote keeps `quoted`
+// only when it matches exactly one same-size window in the artifact — a
+// quote found at several locations is ambiguous placement and must not
+// silently pick one. The span is rewritten to the unique hit.
+func relocateUnique(lines []string, f *Finding, q string) bool {
+	norm := normalizeToken(q)
+	if norm == "" {
+		return false
+	}
+	size := f.Span.ToLine - f.Span.FromLine
+	if size < 0 {
+		size = 0
+	}
+	last := len(lines) - 1 - size
+	if last < 0 {
+		return false
+	}
+	found := -1
+	for start := 0; start <= last; start++ {
+		window := normalizeToken(strings.Join(lines[start:start+size+1], " "))
+		if strings.Contains(window, norm) {
+			if found >= 0 {
+				return false // matches more than one location: ambiguous
+			}
+			found = start
+		}
+	}
+	if found < 0 {
+		return false
+	}
+	f.Span.FromLine = found + 1
+	f.Span.ToLine = found + 1 + size
+	return true
 }
 
 // lineNumPrefixRe strips prompt-style "  12 | " prefixes models copy back.

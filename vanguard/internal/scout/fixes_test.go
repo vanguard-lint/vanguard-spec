@@ -178,7 +178,8 @@ func TestSeatEvidenceCappedAtQuoted(t *testing.T) {
 
 func TestVerifyQuotesSpanCheck(t *testing.T) {
 	artifact := "line one\nnever delete files\nline three\nline four\nline five\n" +
-		"line six\nline seven\nline eight\nline nine\nline ten\nFAR-QUOTED-TOKEN\nline twelve\n"
+		"line six\nline seven\nline eight\nline nine\nline ten\nFAR-QUOTED-TOKEN\n" +
+		"line twelve\nSHARED-PHRASE alpha\nSHARED-PHRASE beta\n"
 	findings := []Finding{
 		// Quote real but span off by one → re-placed, evidence stays quoted.
 		{Quote: "never delete files", Evidence: EvidenceQuoted, Span: LineSpan{3, 4}},
@@ -186,8 +187,12 @@ func TestVerifyQuotesSpanCheck(t *testing.T) {
 		{Quote: "never delete files", Evidence: EvidenceQuoted, Span: LineSpan{1, 3}},
 		// Prompt-style "2 | " prefix copied back must still match.
 		{Quote: "2 | never delete files", Evidence: EvidenceQuoted, Span: LineSpan{1, 2}},
-		// Real text but far outside the claimed span (+/-3 window misses) → opinion.
-		{Quote: "FAR-QUOTED-TOKEN", Evidence: EvidenceQuoted, Span: LineSpan{2, 3}},
+		// Real text far outside the claimed span: the ±3 window misses, but the
+		// quote matches exactly one location in the artifact → re-placed, stays
+		// quoted (the degenerate-span rule: the quote is the evidence).
+		{Quote: "FAR-QUOTED-TOKEN", Evidence: EvidenceQuoted, Span: LineSpan{1, 1}},
+		// Real text matching TWO locations: ambiguous placement → opinion.
+		{Quote: "SHARED-PHRASE", Evidence: EvidenceQuoted, Span: LineSpan{1, 1}},
 		// Text that exists nowhere in the artifact → opinion.
 		{Quote: "GHOST-TEXT-NOWHERE", Evidence: EvidenceQuoted, Span: LineSpan{1, 2}},
 	}
@@ -204,11 +209,14 @@ func TestVerifyQuotesSpanCheck(t *testing.T) {
 	if findings[2].Evidence != EvidenceQuoted || findings[2].Quote != "never delete files" {
 		t.Fatalf("line-number prefix must be stripped, got %q / %s", findings[2].Quote, findings[2].Evidence)
 	}
-	if findings[3].Evidence != EvidenceOpinion {
-		t.Fatalf("real quote far outside the +/-3 window must downgrade, got %s", findings[3].Evidence)
+	if findings[3].Evidence != EvidenceQuoted || findings[3].Span.FromLine != 11 || findings[3].Span.ToLine != 11 {
+		t.Fatalf("unique far quote must re-place to its one location, got %s span %+v", findings[3].Evidence, findings[3].Span)
 	}
 	if findings[4].Evidence != EvidenceOpinion {
-		t.Fatalf("quote absent from the artifact must downgrade, got %s", findings[4].Evidence)
+		t.Fatalf("quote matching two locations must downgrade (ambiguous), got %s", findings[4].Evidence)
+	}
+	if findings[5].Evidence != EvidenceOpinion {
+		t.Fatalf("quote absent from the artifact must downgrade, got %s", findings[5].Evidence)
 	}
 }
 
