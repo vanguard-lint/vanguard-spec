@@ -34,6 +34,10 @@ the design canon stays authoritative.
   scorecard; the quality plan itself lives beside this document
   ([quality-plan](quality-plan.md)); the rollout plan is
   [rollout-plan](rollout-plan.md).
+- `cmd/probe` — a standalone diagnostic binary (not cobra wiring): drives
+  the real streamer loop or a raw SSE read against `PROBE_ENDPOINT`,
+  printing per-chunk timing and finish state; the instrument that located
+  the router's ~180s stream kill [probe/main.go:main].
 - `internal/hashnorm` — the normalization pipeline: binary detection on the
   first 8 KiB, BOM strip, CR fold, trailing-LF strip, streaming, no Unicode
   canonization. All eight mandatory vectors have tests.
@@ -103,9 +107,19 @@ the design canon stays authoritative.
   same-line disclaimers honored, quote spans are re-placed within a small
   window, then by a unique whole-artifact location, before a downgrade,
   and the judge prompt frames the artifact as
-  data, not instructions. The opt-in `--log` run trace (internal/scout
-  runlog.go) records every model call attempt — prompt, raw answer,
-  error, duration, usage — as JSON lines, without changing any verdict.
+  data, not instructions. Retry steering is session-level: one agent
+  session spans every attempt of a call; a killed attempt's partial
+  reasoning is appended to the history as the model's own assistant
+  message and the retry prompt is only a continue instruction
+  (`AppendAssistantDraft` + wake-up steering), a documented deviation
+  from the deepseek-harness retract-and-reissue rule, which cannot
+  converge under a hard per-stream kill; the empty-answer budget is six
+  windows because each window now carries progress. The opt-in `--log`
+  run trace (internal/scout runlog.go) records every model call attempt —
+  prompt, raw answer, error, duration, usage with cache-read accounting —
+  plus engine-internal retries and live stream progress, as JSON lines,
+  optionally mirrored to stderr as human-readable lines by the console
+  tee; none of it changes any verdict.
   Specified by [scout](design/scout.md),
   not by a package contract.
 - `internal/agentloop` — the tool-calling loop the scout seats run on:
@@ -118,10 +132,18 @@ the design canon stays authoritative.
   floor against provider defaults, not a budget: callers may raise it per
   request, and the loop never applies a low fixed budget (a fixed low
   ceiling truncated reasoning models mid-JSON or returned an empty visible
-  answer on long documents). Session persistence
+  answer on long documents). Streaming is single-transport: an empty
+  completion is never rescued by a second `stream=false` wire, whose
+  response headers arrive only after the whole generation. The idle
+  watchdog measures semantic progress — parsed deltas with real payload —
+  never raw bytes, so a router dribbling SSE keep-alives cannot pin an
+  attempt. Usage accounting surfaces provider prompt-cache reads
+  (`prompt_tokens_details.cached_tokens`). Session persistence
   follows the deepseek-harness contract: appends must continue the stored
   log contiguously and are rejected as a whole otherwise; nothing is
-  dropped by seq, and a header never materializes without events.
+  dropped by seq, and a header never materializes without events;
+  `AppendAssistantDraft` commits an assistant text message into a named
+  session — the driver's wake-up steering after a killed stream.
 
 ## Guarantees already guarded by tests
 
