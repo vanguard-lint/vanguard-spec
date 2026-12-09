@@ -166,13 +166,21 @@ func (c *Config) SaveUser() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+	// Atomic save: write a temp sibling at the final mode and rename over
+	// the target. A crash mid-write cannot leave a truncated or
+	// world-readable config behind, and the freshly created temp is
+	// owner-only regardless of what mode the replaced file had.
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", tmp, err)
 	}
-	// WriteFile's perm only applies at creation: an existing file keeps the
-	// mode it was created with (possibly world-readable). Tighten on every
-	// save; best-effort, because some filesystems reject the call.
-	_ = os.Chmod(path, 0o600)
+	// WriteFile's perm only applies at creation; re-assert in case the
+	// filesystem ignored it. Best-effort: some filesystems reject chmod.
+	_ = os.Chmod(tmp, 0o600)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
 	return nil
 }
 
