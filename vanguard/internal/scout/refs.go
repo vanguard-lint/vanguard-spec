@@ -89,6 +89,30 @@ func ReferenceCheck(artifact string, workspaceRoot string, artifactDir string, t
 					rep.Refs = append(rep.Refs, ref)
 					continue
 				}
+				// Same-line directory qualification: a line like
+				// "`design_draft.md` (in `docs/designs/`, next to this
+				// file)" names the file and its directory in one breath —
+				// try every backticked directory token on the line as the
+				// ref's parent, contained against the workspace root.
+				qualified := false
+				for _, dm := range backtickDir.FindAllStringSubmatch(line, -1) {
+					dir := dm[1]
+					if verifyPath(rootAbs, dir+val) == nil {
+						rep.Refs = append(rep.Refs, ref)
+						qualified = true
+						break
+					}
+				}
+				if qualified {
+					continue
+				}
+				if !strings.Contains(val, "/") && verifyPath(rootAbs, ".vanguard/"+val) == nil {
+					// The store directory is a canonical location for bare
+					// store filenames: docs routinely write `vanguard.yaml`
+					// for `.vanguard/vanguard.yaml`.
+					rep.Refs = append(rep.Refs, ref)
+					continue
+				}
 				if companionDeclared(line) {
 					// The line itself disclaims the reference. It stays
 					// reported — as a MINOR finding downstream — because a
@@ -161,7 +185,13 @@ func docResolved(docDir, root, ref string) bool {
 // companionDeclared reports whether the line containing the path explicitly
 // disclaims the reference. English-only today: a disclaimer in another
 // language leaves the finding MAJOR, which is the safe direction.
-var companionRe = regexp.MustCompile(`(?i)(nothing in this|does not duplicate|does not require|no changes are required|not required (?:by|here)|out of scope)`)
+var companionRe = regexp.MustCompile(`(?i)(nothing in this|does not duplicate|does not require|no changes are required|not required (?:by|here)|out of scope|like |as in |for example|for instance|illustrat(?:es|ive|ion)|hypothetical|fictional|placeholder|sample)`)
+
+// backtickDir matches a backticked directory token ending in a slash —
+// the same-line parent a file reference may be qualified with
+// ("`draft.md` (in `docs/designs/`)"). backtickPath cannot capture these:
+// it requires a dot-and-extension filename shape.
+var backtickDir = regexp.MustCompile("`([A-Za-z0-9_./\\-]+/)`")
 
 func companionDeclared(line string) bool { return companionRe.MatchString(line) }
 

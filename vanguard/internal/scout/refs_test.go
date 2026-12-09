@@ -35,6 +35,48 @@ func TestReferenceCheckDocRelativeAndDisclaimed(t *testing.T) {
 	}
 }
 
+// The same line may name a file and its directory in one breath, and docs
+// routinely write bare names for store files. Both are real references and
+// must resolve, not report phantoms. Similes ("committed like `go.sum`")
+// are disclaimers: the path is a comparison, not a pointer.
+func TestReferenceCheckSameLineDirAndStoreFallback(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "docs", "designs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".vanguard"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "designs", "draft.md"), []byte("d"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".vanguard", "vanguard.yaml"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Same-line directory token qualifies a bare sibling filename.
+	artifact := "History: `draft.md` (in `docs/designs/`, next to this file).\n"
+	rep := ReferenceCheck(artifact, root, filepath.Join(root, "docs"), scoutToolNames())
+	if len(rep.Unresolved) != 0 {
+		t.Fatalf("same-line directory must qualify the ref, got unresolved %+v", rep.Unresolved)
+	}
+	if len(rep.Refs) != 1 || rep.Refs[0].Value != "draft.md" {
+		t.Fatalf("qualified ref missing from refs: %+v", rep.Refs)
+	}
+
+	// Bare store filename resolves against .vanguard/.
+	rep2 := ReferenceCheck("Config lives in `vanguard.yaml`.\n", root, filepath.Join(root, "docs"), scoutToolNames())
+	if len(rep2.Unresolved) != 0 {
+		t.Fatalf("bare store filename must resolve, got unresolved %+v", rep2.Unresolved)
+	}
+
+	// Simile phrasing disclaims an unresolvable path (reported, MINOR-grade).
+	sim := ReferenceCheck("The lock merges line-clean like `go.sum`.\n", root, filepath.Join(root, "docs"), scoutToolNames())
+	if len(sim.Unresolved) != 1 || !sim.Unresolved[0].Disclaimed {
+		t.Fatalf("simile must disclaim the ref, got %+v", sim.Unresolved)
+	}
+}
+
 // Fenced code blocks are quoted material, not live references: a shell or
 // code example inside a fence must not produce PHANTOM_REF findings. The
 // lint stage already excludes fences; the ref sweep must stay consistent.
