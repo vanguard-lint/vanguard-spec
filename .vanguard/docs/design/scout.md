@@ -247,9 +247,15 @@ the document content, so the document's own directory comes from the
 artifact path. Resolution order, all contained against the workspace root:
 an absolute path is ordinary prose about the wider system, not a ref into
 this workspace; any other reference resolves against the document's own
-directory first (documents commonly reference siblings relatively). A line
+directory first (documents commonly reference siblings relatively). Two
+real-reference rescues follow: a bare filename may be qualified by a
+backticked directory token on the same line ("`draft.md` (in
+`docs/designs/`)"), and a bare store filename resolves against the
+`.vanguard/` store directory (`vanguard.yaml` for
+`.vanguard/vanguard.yaml`). A line
 that explicitly disclaims the reference ("nothing in this ...",
-"does not require ...") keeps the finding visible but downgrades it to
+"does not require ...", a simile "like `go.sum`", example or
+illustrative wording) keeps the finding visible but downgrades it to
 MINOR — a phrase match must never decide a blocker in either direction.
 Unresolved references become `PHANTOM_REF` findings (E3) without
 any seat vote - path references by name, and bare backticked tokens as
