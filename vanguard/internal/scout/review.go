@@ -60,7 +60,8 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	rep.Refs = refs
 	mech := []Finding{}
 	for _, r := range refs.Unresolved {
-		if r.Type == "path" {
+		switch r.Type {
+		case "path":
 			severity := SeverityMajor
 			if r.Disclaimed {
 				// A disclaimer phrase on the line keeps the finding visible
@@ -73,6 +74,17 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 				Kind: KindPhantomRef, Severity: severity, Evidence: EvidenceMechanical,
 				Span: LineSpan{FromLine: r.Line, ToLine: r.Line}, Quote: r.Value,
 				Rationale: "reference does not resolve: " + r.Reason,
+			})
+		case "tool":
+			// A tool mention outside the registry is the same failure shape
+			// as a missing file: the described workflow cannot run as
+			// written. The tools-section guard upstream already keeps
+			// casual mentions out of this list.
+			mech = append(mech, Finding{
+				Seat: "refs",
+				Kind: KindPhantomRef, Severity: SeverityMajor, Evidence: EvidenceMechanical,
+				Span: LineSpan{FromLine: r.Line, ToLine: r.Line}, Quote: r.Value,
+				Rationale: "tool reference does not resolve: " + r.Reason,
 			})
 		}
 	}
@@ -119,14 +131,17 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	}
 
 	var all []Finding
-	// compClaim captures the first responded comprehension instance's
-	// top-level deliverables (paraphrase, blocked claim) — mu-guarded.
-	var compClaim *CompClaim
+	// Per-instance slots indexed in roster order: paraphrases and the gate
+	// claim must not depend on which goroutine finishes first. Instance
+	// index = position in the roster × staffing expansion, assigned at
+	// launch time (mu-guarded writes, deterministic reads after Wait).
+	paras := make([]string, total)
+	claims := make([]*CompClaim, total)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	responded := 0
-	launch := func(seat SeatName, ref ModelRef) {
+	launch := func(idx int, seat SeatName, ref ModelRef) {
 		defer wg.Done()
 		sem <- struct{}{}
 		defer func() { <-sem }()
@@ -150,28 +165,36 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 		// The comprehension paraphrase is a report deliverable, not a
 		// finding: one entry per responded comprehension instance,
 		// printed first in the text report (design §Council). The
-		// blocked claim rides along; the first claim wins.
+		// blocked claim rides along; roster order decides which claim
+		// gates the run, never goroutine scheduling.
 		if seat == SeatComprehension && claim != nil {
-			if claim.Paraphrase != "" {
-				rep.Paraphrases = append(rep.Paraphrases, claim.Paraphrase)
-			}
-			if compClaim == nil {
-				compClaim = claim
-			}
+			paras[idx] = claim.Paraphrase
+			claims[idx] = claim
 		}
 		mu.Unlock()
 	}
 	runPhase := func(match func(SeatName) bool) {
+		idx := 0
 		for i, seat := range roster {
-			if !match(seat) {
-				continue
-			}
 			for _, ref := range staffing[i] {
-				wg.Add(1)
-				go launch(seat, ref)
+				if match(seat) {
+					wg.Add(1)
+					go launch(idx, seat, ref)
+				}
+				idx++
 			}
 		}
 		wg.Wait()
+	}
+	// firstClaim picks the gate claim in roster order among responded
+	// comprehension instances — deterministic, scheduling never decides.
+	firstClaim := func() *CompClaim {
+		for _, c := range claims {
+			if c != nil {
+				return c
+			}
+		}
+		return nil
 	}
 
 	// Phase 1 — the comprehension gate (design §Run pipeline): the seat
@@ -187,6 +210,16 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	// the full council (fail-closed: an unverified claim never stops
 	// seven seats).
 	runPhase(func(s SeatName) bool { return s == SeatComprehension })
+	compClaim := firstClaim()
+	// Paraphrases in roster order — one entry per responded comprehension
+	// instance, independent of goroutine completion order. Materialized
+	// right after the gate phase: a gate-stopped run returns early and
+	// must still carry them.
+	for _, p := range paras {
+		if p != "" {
+			rep.Paraphrases = append(rep.Paraphrases, p)
+		}
+	}
 	compFindings := filterSeat(all, SeatComprehension)
 	if compClaim != nil && compClaim.Blocked {
 		gate := append(append([]Finding{}, mech...), compFindings...)
