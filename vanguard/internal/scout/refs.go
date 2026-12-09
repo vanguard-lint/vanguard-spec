@@ -55,7 +55,7 @@ func ReferenceCheck(artifact string, workspaceRoot string, artifactDir string, t
 	// example containing `go.mod` or `config.yaml` must not become a
 	// PHANTOM_REF. The lint stage already excludes fences; stay consistent.
 	fenced := fencedLines(lines)
-	toolsSection := toolsSectionLines(lines)
+	toolsSection := toolsSectionLines(lines, fenced)
 	for i, line := range lines {
 		if fenced[i] {
 			continue
@@ -183,19 +183,27 @@ func verifyPath(root, ref string) error {
 // toolsSectionLines marks the lines of tools sections: from a heading whose
 // name contains "tool" to the next heading at or above that heading's level.
 // Only tokens inside such a section are candidate tool mentions — a flag
-// named `debug` in prose is never one.
-func toolsSectionLines(lines []string) []bool {
+// named `debug` in prose is never one. Two adjacent same-level tools
+// headings both open (the second reopens right after closing the first),
+// and lines inside fenced code blocks are never headings.
+func toolsSectionLines(lines []string, fenced []bool) []bool {
 	out := make([]bool, len(lines))
 	inTools, level := false, 0
 	for i, line := range lines {
+		if fenced != nil && fenced[i] {
+			out[i] = inTools
+			continue
+		}
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "#") {
 			l := len(trimmed) - len(strings.TrimLeft(trimmed, "#"))
 			name := strings.ToLower(strings.TrimSpace(strings.TrimLeft(trimmed, "#")))
-			switch {
-			case inTools && l <= level:
+			// Two independent checks: a same-level tools heading must
+			// close the open section AND open a new one.
+			if inTools && l <= level {
 				inTools = false
-			case !inTools && strings.Contains(name, "tool"):
+			}
+			if !inTools && strings.Contains(name, "tool") {
 				inTools, level = true, l
 			}
 		}

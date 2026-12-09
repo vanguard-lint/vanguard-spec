@@ -77,10 +77,9 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 			})
 		case "tool":
 			// A tool mention that survived the tools-section scope and the
-			// registry still leaves the described workflow questionable —
-			// but bare tokens are noisy by nature, so it stays MINOR:
-			// reported, never a blocker on its own. Seats may still raise
-			// MAJOR for a genuinely unrunnable workflow.
+			// registry is a MINOR mechanical finding: reported here so it
+			// is on the record (the seat prompt tells seats not to
+			// re-report refs), never a blocker on its own.
 			mech = append(mech, Finding{
 				Seat: "refs",
 				Kind: KindPhantomRef, Severity: SeverityMinor, Evidence: EvidenceMechanical,
@@ -138,6 +137,10 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	// launch time (mu-guarded writes, deterministic reads after Wait).
 	paras := make([]string, total)
 	claims := make([]*CompClaim, total)
+	// Per-instance comprehension findings: the gate's claim cluster must
+	// pair the claim with THAT instance's evidence, not another
+	// instance's — otherwise quote and reason can come from two seats.
+	compFindByIdx := make([][]Finding, total)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
@@ -163,6 +166,9 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 		mu.Lock()
 		responded++
 		all = append(all, found...)
+		if seat == SeatComprehension {
+			compFindByIdx[idx] = found
+		}
 		// The comprehension paraphrase is a report deliverable, not a
 		// finding: one entry per responded comprehension instance,
 		// printed first in the text report (design §Council). The
@@ -193,21 +199,26 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	// that responded without one — and with no blocked claim the earliest
 	// instance's claim rides along. Either way the judge still verifies
 	// the claim, so an over-eager block costs a judge call, never a wrong
-	// stop. Deterministic; scheduling never decides.
-	firstClaim := func() *CompClaim {
-		var first *CompClaim
-		for _, c := range claims {
+	// stop. Deterministic; scheduling never decides. The second return is
+	// the instance index, so the gate pairs the claim with that
+	// instance's own findings.
+	firstClaim := func() (*CompClaim, int) {
+		firstIdx := -1
+		for i, c := range claims {
 			if c == nil {
 				continue
 			}
 			if c.Blocked {
-				return c
+				return c, i
 			}
-			if first == nil {
-				first = c
+			if firstIdx < 0 {
+				firstIdx = i
 			}
 		}
-		return first
+		if firstIdx < 0 {
+			return nil, -1
+		}
+		return claims[firstIdx], firstIdx
 	}
 
 	// Phase 1 — the comprehension gate (design §Run pipeline): the seat
@@ -223,7 +234,7 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	// the full council (fail-closed: an unverified claim never stops
 	// seven seats).
 	runPhase(func(s SeatName) bool { return s == SeatComprehension })
-	compClaim := firstClaim()
+	compClaim, claimIdx := firstClaim()
 	// Paraphrases in roster order — one entry per responded comprehension
 	// instance, independent of goroutine completion order. Materialized
 	// right after the gate phase: a gate-stopped run returns early and
@@ -235,7 +246,14 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 	}
 	compFindings := filterSeat(all, SeatComprehension)
 	if compClaim != nil && compClaim.Blocked {
-		gate := append(append([]Finding{}, mech...), compFindings...)
+		// The gate pairs the claim with the findings of the instance
+		// that MADE it: quote and reason in the claim cluster must not
+		// drift to another instance's evidence.
+		gateFindings := compFindings
+		if claimIdx >= 0 && len(compFindByIdx[claimIdx]) > 0 {
+			gateFindings = compFindByIdx[claimIdx]
+		}
+		gate := append(append([]Finding{}, mech...), gateFindings...)
 		for i := range gate {
 			gate[i].ID = fmt.Sprintf("F%03d", i+1)
 		}

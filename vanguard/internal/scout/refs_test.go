@@ -75,6 +75,39 @@ func TestToolMentionsScopedToToolsSection(t *testing.T) {
 	}
 }
 
+// Section boundary cases: two adjacent same-level tools headings must both
+// be scanned (the second reopens after closing the first), and a comment
+// line inside a code fence is not a heading and must not close a section.
+func TestToolMentionSectionBoundaries(t *testing.T) {
+	adjacent := "### Tools (read)\n\nRun `phantomread` over the corpus.\n\n" +
+		"### Tools (write)\n\nRun `phantomwrite` over the corpus.\n\n" +
+		"## Elsewhere\n\n`phantomwrite` out here is prose again.\n"
+	rep := ReferenceCheck(adjacent, ".", ".", scoutToolNames())
+	var got []string
+	for _, r := range rep.Unresolved {
+		if r.Type == "tool" {
+			got = append(got, r.Value)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("both adjacent tools sections must be scanned, got %v", got)
+	}
+
+	fenced := "## Tools\n\nUse `toolone` on the corpus.\n\n" +
+		"```\n# not a heading, just an example\n```\n\n" +
+		"Then `tooltwo` still counts as in-section.\n"
+	rep2 := ReferenceCheck(fenced, ".", ".", scoutToolNames())
+	var got2 []string
+	for _, r := range rep2.Unresolved {
+		if r.Type == "tool" {
+			got2 = append(got2, r.Value)
+		}
+	}
+	if len(got2) != 2 {
+		t.Fatalf("a fenced comment line must not close the tools section, got %v", got2)
+	}
+}
+
 // A document OUTSIDE the workspace root referencing a sibling in its own
 // directory: containment against the doc's directory is the only usable
 // root there (regression — the artifactDir fallback branch was dropped).

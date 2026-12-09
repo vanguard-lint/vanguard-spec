@@ -127,6 +127,9 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 	budget := otherAttempts
 	deadlineSet := false
 	var deadline time.Time
+	// Per-class failure counts: a shared attempt counter would let an
+	// early rate-limit storm spend another class's budget in one strike.
+	validationFails, emptyFails := 0, 0
 	for attempt := 0; attempt < budget; attempt++ {
 		sessionID := fmt.Sprintf("scout-%s-%d", sessionTag, seq)
 		if attempt > 0 {
@@ -175,15 +178,18 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 		case isEmptyErr(err):
 			// An empty answer spends tokens and is not cured by
 			// waiting: never extend for it.
-			if attempt+1 >= emptyAttempts {
+			emptyFails++
+			if emptyFails >= emptyAttempts {
 				return exhaust(lastErr, lastAnswer)
 			}
 		default:
 			var verr *validateAnswerErr
 			if errors.As(err, &verr) {
 				// A malformed answer spends tokens and is not part of
-				// the storm: the tight budget applies even mid-ride.
-				if attempt+1 >= otherAttempts {
+				// the storm: the tight budget applies even mid-ride,
+				// counted in its own failures.
+				validationFails++
+				if validationFails >= otherAttempts {
 					return exhaust(lastErr, lastAnswer)
 				}
 			} else if attempt+1 >= otherAttempts && budget < rateLimitAttempts {

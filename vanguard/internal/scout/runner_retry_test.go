@@ -178,3 +178,39 @@ func TestValidationBudgetStaysTightMidStorm(t *testing.T) {
 		t.Fatalf("validation must keep the tight budget mid-storm, got %d calls", calls)
 	}
 }
+
+// Per-class budgets are counted in their own failures: two rate-limited
+// attempts before the first malformed answer must not eat the validation
+// budget — the seat still gets its repair-context retries.
+func TestValidationBudgetNotSpentByEarlierStorm(t *testing.T) {
+	fastRateLimitFloor(t)
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls <= 2 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprint(w, `[500 status=500] RATE_LIMIT Remaining: -931471 (reset after 0s)`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{"co" + "ntent": "oops not json"}, ""))
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{}, "stop"))
+		_, _ = fmt.Fprint(w, "data: [DO"+"NE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	caller := stormCaller(t, srv.URL)
+	validate := func(a string) error {
+		_, _, _, err := parseFindingsStrict(a, "clarity", 20)
+		return err
+	}
+	_, err := caller.askValidated(context.Background(), ModelRef{Provider: "mock", Model: "m1"}, "sys", "user-msg", "seat-storm2", validate)
+	if err == nil {
+		t.Fatal("persistently invalid answers must exhaust")
+	}
+	// 2 rate-limited + 3 validation attempts; a shared counter would have
+	// cut the seat off after a single malformed answer.
+	if calls != 2+otherAttempts {
+		t.Fatalf("earlier rate-limits must not spend the validation budget, got %d calls", calls)
+	}
+}
