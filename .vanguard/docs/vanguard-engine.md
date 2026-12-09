@@ -95,10 +95,19 @@ the design canon stays authoritative.
   blocked claim stops the run before the council spends tokens, exit 3,
   while findings — MAJOR included — never stop it),
   chairman clustering with judge verdicts, and the text/json report with
-  the design exit codes 0/3/4. Specified by [scout](design/scout.md),
+  the design exit codes 0/3/4. Hardened against red-team findings: PEM key
+  blocks are redacted whole (inline escaped-`\n` forms included, tool output
+  included), references resolve against the artifact's own directory with
+  same-line disclaimers honored, quote spans are re-placed within a small
+  window before a downgrade, and the judge prompt frames the artifact as
+  data, not instructions. Specified by [scout](design/scout.md),
   not by a package contract.
 - `internal/agentloop` — the tool-calling loop the scout seats run on:
-  sessions, streaming, retries, and the tool surface. Session persistence
+  sessions, streaming, retries, and the tool surface. Model calls leave
+  `max_tokens` unset — the field is omitted from the provider request and
+  the provider applies its own ceiling; the loop hard-codes no token budget
+  (a fixed ceiling truncated reasoning models mid-JSON or returned an empty
+  visible answer on long documents). Session persistence
   follows the deepseek-harness contract: appends must continue the stored
   log contiguously and are rejected as a whole otherwise; nothing is
   dropped by seq, and a header never materializes without events.
