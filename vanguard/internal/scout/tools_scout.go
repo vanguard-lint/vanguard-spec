@@ -48,13 +48,24 @@ var sensitiveNames = map[string]bool{
 // sensitiveExts are extensions scout never reads or greps.
 var sensitiveExts = map[string]bool{
 	".pem": true, ".key": true, ".pfx": true, ".p12": true, ".crt": true,
-	".keystore": true, ".jks": true,
+	".keystore": true, ".jks": true, ".tfstate": true,
+}
+
+// sensitivePaths are files whose PATH matters, not just the name: git's
+// config can carry credentials in remote URLs, terraform state carries
+// everything, and backup state files are state files too.
+var sensitivePaths = map[string]bool{
+	".git/config":         true,
+	".git/gitcredentials": true,
 }
 
 // isSensitivePath reports whether any path segment names credential material
 // (env files, private keys, known credential stores).
 func isSensitivePath(rel string) bool {
 	rel = filepath.ToSlash(strings.ToLower(rel))
+	if sensitivePaths[rel] || strings.HasSuffix(rel, ".tfstate.backup") {
+		return true
+	}
 	for _, p := range strings.Split(rel, "/") {
 		if sensitiveNames[p] || strings.HasPrefix(p, ".env.") {
 			return true
@@ -236,13 +247,26 @@ func (t readFileTool) Execute(_ context.Context, args json.RawMessage) (string, 
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", in.Path, err)
 	}
+	truncatedAt := 0
 	if len(data) > maxReadFileBytes {
+		cut := len(data)
 		data = data[:maxReadFileBytes]
 		// Trim back to a rune boundary so a mid-rune cut does not fail the
-		// UTF-8 check below (the file itself may be perfectly valid).
-		for len(data) > 0 && !utf8.Valid(data) {
+		// UTF-8 check below (the file itself may be perfectly valid). Only
+		// the tail is trimmed — invalid bytes deeper in the file are the
+		// file's own problem and fail below, they must not silently eat
+		// the whole read.
+		for i := 0; i < 3 && len(data) > 0; i++ {
+			r, size := utf8.DecodeLastRune(data)
+			if r != utf8.RuneError || size > 1 {
+				break
+			}
 			data = data[:len(data)-1]
 		}
+		if !utf8.Valid(data) {
+			return "", fmt.Errorf("%s is not valid UTF-8 text", in.Path)
+		}
+		truncatedAt = cut
 	}
 	if !utf8Valid(data) {
 		return "", fmt.Errorf("%s is not valid UTF-8 text", in.Path)
@@ -263,6 +287,11 @@ func (t readFileTool) Execute(_ context.Context, args json.RawMessage) (string, 
 	var b strings.Builder
 	for i := from; i <= to; i++ {
 		fmt.Fprintf(&b, "%4d | %s\n", i, lines[i-1])
+	}
+	// A silent prefix would read as the whole file: the seat must know the
+	// read stopped early.
+	if truncatedAt > 0 {
+		fmt.Fprintf(&b, "(file truncated at %d bytes — lines beyond that point were not read)\n", truncatedAt)
 	}
 	return b.String(), nil
 }
@@ -299,6 +328,11 @@ func (t listDirTool) Execute(_ context.Context, args json.RawMessage) (string, e
 	}
 	var b strings.Builder
 	for _, e := range entries {
+		// Credential material stays invisible to the model even as a name:
+		// a listing is a menu of what to read next.
+		if !e.IsDir() && isSensitivePath(filepath.Join(in.Path, e.Name())) {
+			continue
+		}
 		suffix := ""
 		if e.IsDir() {
 			suffix = "/"
@@ -323,7 +357,7 @@ func (t grepRepoTool) Schema() agentloop.ToolSchema {
 	}
 }
 
-func (t grepRepoTool) Execute(_ context.Context, args json.RawMessage) (string, error) {
+func (t grepRepoTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct {
 		Pattern string `json:"pattern"`
 		Glob    string `json:"glob"`
@@ -343,6 +377,11 @@ func (t grepRepoTool) Execute(_ context.Context, args json.RawMessage) (string, 
 	walkErr := filepath.WalkDir(t.w.root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable entries are skipped, not fatal
+		}
+		// A canceled run stops the walk instead of burning CPU on a
+		// result nobody will read.
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
 			return nil // never follow a symlink: it can resolve outside the workspace
