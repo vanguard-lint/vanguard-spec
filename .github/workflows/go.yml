@@ -34,7 +34,10 @@ jobs:
       - name: Build
         run: go build ./...
       - name: Test
-        run: go test ./... -timeout 300s
+        # 600s: the scout suite rides real storm windows (rate-limit rides,
+        # judge sweeps, empty-budget chains) and outgrew the old 300s cap
+        # when wake-up steering added multi-window retry coverage.
+        run: go test ./... -timeout 600s
       - name: Lint
         uses: golangci/golangci-lint-action@v8
         with:
