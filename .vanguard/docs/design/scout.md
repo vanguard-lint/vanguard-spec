@@ -445,6 +445,13 @@ traced.
   replay the exact repair-context evolution attempt by attempt.
 - `--log -` streams the same lines to stderr for a live tail of a running
   council (a background run can be watched without waiting for its report).
+- Each call attempt also records a `turn` event, captured from the engine's
+  turn result: the model's streamed reasoning text (`thinking`), the
+  per-tool-call trace (name, arguments, result, error, duration, step —
+  empty for calls that ran without tools), and the step/retry/finish-reason
+  counters. This is the "how" between the prompt and the answer: which
+  files a seat opened, what it grepped, and what it reasoned before
+  writing its findings.
 - The run log is a side channel for post-mortems and prompt/answer studies,
   never a second report format: the console and the report stay exactly as
   specified above, and the log is written or not without changing any
