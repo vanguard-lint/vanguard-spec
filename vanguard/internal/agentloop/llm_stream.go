@@ -416,6 +416,16 @@ type wireStreamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
 }
 
+// defaultMaxTokens is the generous ceiling sent on every model call whose
+// request does not set one (the deepseek-harness catalog default). The field
+// is never omitted: a request without max_tokens lets the provider apply its
+// own — often much lower — default, and a reasoning model then spends that
+// whole ceiling on invisible reasoning and finishes with an empty visible
+// answer (observed as EMPTY_RESPONSE on GLM-5.3-Flash through a router whose
+// unset-request ceiling was ~4k tokens). This is a floor against provider
+// defaults, not a budget: callers raise it via StreamRequest.MaxTokens.
+const defaultMaxTokens = 32768
+
 type wireChatRequest struct {
 	Model           string             `json:"model"`
 	Messages        []wireChatMessage  `json:"messages"`
@@ -523,12 +533,17 @@ func (c *OpenAICompatStreamer) StreamAttempt(ctx context.Context, req StreamRequ
 		temp = c.Temperature
 	}
 
+	maxTokens := req.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = defaultMaxTokens
+	}
+
 	payload := wireChatRequest{
 		Model:           model,
 		Messages:        wireMsgs,
 		Stream:          true,
 		StreamOptions:   &wireStreamOptions{IncludeUsage: true},
-		MaxTokens:       req.MaxTokens,
+		MaxTokens:       maxTokens,
 		Temperature:     temp,
 		ReasoningEffort: gatewayEffort(req.ReasoningEffort),
 	}
