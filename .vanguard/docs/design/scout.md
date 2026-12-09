@@ -435,30 +435,43 @@ traced.
 ### Run log (opt-in raw process trace)
 
 - `vanguard scout <file> --log <path>` writes one JSON line per process
-  event while the run is in flight: `run_start` (artifact path, line count,
-  seat roster), then a `call` / `result` pair for every model call attempt —
-  `call` carries the call sequence number, the session tag (seat role,
-  judge, gate judge), the model, the attempt number, and the full system and
-  user prompt as sent; `result` carries the raw answer text, the error if
-  the attempt failed, an ok flag, the wall-clock duration, and the token
-  usage. Retries appear as further call/result pairs, so a post-mortem can
-  replay the exact repair-context evolution attempt by attempt.
+  event while the run is in flight, covering every layer of the review:
+  - **Lifecycle**: `run_start` (artifact path, line count, seat roster)
+    opens the trace; `run_end` (exit code, seats responded/total, degraded
+    and execution-failed flags, cluster and open-MAJOR counts, usage
+    totals, stop reason) closes every path — a gate-stopped run included.
+  - **Input hygiene**: `sanitize` and `lint` (every redaction and
+    mechanical hit: rule, line, severity), `refs` (every unresolved
+    reference: type, line, value, reason, disclaimer flag), and
+    `mech_findings` (the mechanical findings they produced).
+  - **Model calls**: one `call` / `turn` / `result` triple per attempt.
+    `call` carries the full system and user prompt exactly as sent —
+    retries included, so the repair-context evolution replays attempt by
+    attempt. `turn` carries the model's streamed reasoning text, the
+    per-tool-call trace (name, arguments, result, error, duration, step —
+    empty for calls that ran without tools), and the step/retry/
+    finish-reason counters. `result` carries the raw answer, the error if
+    the attempt failed, an ok flag, wall-clock duration, and token usage.
+    `retry` logs every retry decision (failure class, chosen delay,
+    budget) and `exhausted` every spent attempt budget.
+  - **Orchestration**: `seat_done` / `seat_error` per seat instance (the
+    full findings list as parsed, before clustering); the comprehension
+    gate (`gate_claim`, `gate_decision`, `gate_judged`); the chairman
+    clustering (`cluster_new`, `cluster_merge`, `cluster_skip` — span-cap
+    and containment rejections are logged as first-class decisions); the
+    verdict table (`verdict_rule` per cluster: why it confirmed
+    mechanically, went to the judge, or stayed unverified) and
+    `judge_result` / `judge_sweep`.
 - `--log -` streams the same lines to stderr for a live tail of a running
   council (a background run can be watched without waiting for its report).
-- Each call attempt also records a `turn` event, captured from the engine's
-  turn result: the model's streamed reasoning text (`thinking`), the
-  per-tool-call trace (name, arguments, result, error, duration, step —
-  empty for calls that ran without tools), and the step/retry/finish-reason
-  counters. This is the "how" between the prompt and the answer: which
-  files a seat opened, what it grepped, and what it reasoned before
-  writing its findings.
-- The run log is a side channel for post-mortems and prompt/answer studies,
-  never a second report format: the console and the report stay exactly as
-  specified above, and the log is written or not without changing any
-  verdict, exit code, or retry decision.
-- Off by default. A log contains the sanitized artifact and every raw model
-  answer, so it inherits the transport-hygiene rule of the artifact: never
-  commit one, and never point it inside the store.
+- The run log is a side channel for post-mortems, benchmarking, and
+  prompt/answer studies, never a second report format: the console and
+  the report stay exactly as specified above, and the log is written or
+  not without changing any verdict, exit code, or retry decision.
+- Off by default. A log contains the sanitized artifact, every raw model
+  answer, and every reasoning trace, so it inherits the
+  transport-hygiene rule of the artifact: never commit one, and never
+  point it inside the store.
 
 ### Error cases (failures of scout itself)
 
