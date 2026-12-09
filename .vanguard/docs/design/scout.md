@@ -180,7 +180,10 @@ is spent:
    judge (a lone seat included — the loophole seat is alone by rule),
    everything non-MAJOR stays UNVERIFIED_SUSPICION. A merged span stays
    within a reviewable width; a finding fully inside the cluster's span
-   still joins, so two-seat corroboration survives for nested evidence.
+   still joins while the cluster itself is within that width, so two-seat
+   corroboration survives for nested evidence — but a cluster already
+   past the cap stays alone, or containment would resurrect the
+   swallowing the cap exists to prevent.
 9. **Judge** — anonymous verification for the targeted clusters.
 10. **Report** - text to stdout or JSON via `-o`; exit 0 clean, 3 when open
     MAJOR clusters remain (a gate-stopped run exits here), 4 on execution
@@ -351,7 +354,8 @@ span (severity escalates to the strongest member rank; the cluster quote and
 rationale come from the member that sets the severity, not from whoever
 raised the strongest evidence; a merged span stays within a reviewable
 width — a finding that would grow the union past the cap clusters alone,
-but one fully inside the cluster's span still joins), then applies the
+but one fully inside the cluster's span still joins while the cluster
+itself is within the cap), then applies the
 verdict table: mechanical evidence confirms only when the mechanically
 evidenced member also set the severity — a disclaimed MINOR riding a
 seat's MAJOR keeps its judge round; every
