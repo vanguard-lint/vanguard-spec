@@ -169,6 +169,10 @@ func (c *Config) SaveUser() error {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
+	// WriteFile's perm only applies at creation: an existing file keeps the
+	// mode it was created with (possibly world-readable). Tighten on every
+	// save; best-effort, because some filesystems reject the call.
+	_ = os.Chmod(path, 0o600)
 	return nil
 }
 
@@ -354,12 +358,27 @@ func (c *Config) JudgeRef() (ModelRef, error) {
 	return c.RefFor(SeatJudge)
 }
 
+// isRosterSeat reports whether name is one of the council seats. The roster
+// lives in CouncilSeats alone — every membership check derives from it, so
+// adding a seat means editing one list.
+func isRosterSeat(name SeatName) bool {
+	for _, s := range CouncilSeats {
+		if s == name {
+			return true
+		}
+	}
+	return false
+}
+
+// isKnownSeat reports whether name may appear in seat_models: a roster seat
+// or the judge.
+func isKnownSeat(name SeatName) bool {
+	return isRosterSeat(name) || name == SeatJudge
+}
+
 // SetSeatModel assigns one seat; unknown seats fail with the roster.
 func (c *Config) SetSeatModel(seat string, ref ModelRef) error {
-	switch SeatName(seat) {
-	case SeatImplementer, SeatCutter, SeatClarity, SeatConsistency,
-		SeatCompleteness, SeatLoophole, SeatEconomy, SeatComprehension, SeatJudge:
-	default:
+	if !isKnownSeat(SeatName(seat)) {
 		return fmt.Errorf("unknown seat %q (roster: %s, judge)", seat, strings.Join(seatNames(), ", "))
 	}
 	if c.SeatModels == nil {
@@ -373,13 +392,10 @@ func (c *Config) SetSeatModel(seat string, ref ModelRef) error {
 // differ: an exact duplicate is a config error. The judge is not a seat —
 // it stays a single anonymous member staffed by judge_model.
 func (c *Config) AddSeatModel(seat string, ref ModelRef) error {
-	switch SeatName(seat) {
-	case SeatImplementer, SeatCutter, SeatClarity, SeatConsistency,
-		SeatCompleteness, SeatLoophole, SeatEconomy, SeatComprehension:
-	default:
-		if SeatName(seat) == SeatJudge {
-			return fmt.Errorf("the judge is a single anonymous seat — assign it with: vanguard scout config model set judge %s", ref.String())
-		}
+	if SeatName(seat) == SeatJudge {
+		return fmt.Errorf("the judge is a single anonymous seat — assign it with: vanguard scout config model set judge %s", ref.String())
+	}
+	if !isRosterSeat(SeatName(seat)) {
 		return fmt.Errorf("unknown seat %q (roster: %s, judge)", seat, strings.Join(seatNames(), ", "))
 	}
 	if c.SeatModels == nil {
@@ -396,9 +412,11 @@ func (c *Config) AddSeatModel(seat string, ref ModelRef) error {
 
 // seatNames renders the roster for error messages.
 func seatNames() []string {
-	return []string{string(SeatImplementer), string(SeatCutter), string(SeatClarity),
-		string(SeatConsistency), string(SeatCompleteness), string(SeatLoophole),
-		string(SeatEconomy), string(SeatComprehension)}
+	names := make([]string, len(CouncilSeats))
+	for i, s := range CouncilSeats {
+		names[i] = string(s)
+	}
+	return names
 }
 
 // Provider returns the named provider.
@@ -448,17 +466,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	for seat := range c.SeatModels {
-		valid := false
-		for _, s := range CouncilSeats {
-			if SeatName(seat) == s {
-				valid = true
-				break
-			}
-		}
-		if SeatName(seat) == SeatJudge {
-			valid = true
-		}
-		if !valid {
+		if !isKnownSeat(SeatName(seat)) {
 			return fmt.Errorf("seat_models: unknown seat %q", seat)
 		}
 	}
@@ -492,7 +500,9 @@ func (c *Config) validateModelRefs() error {
 			}
 		}
 	}
-	if c.JudgeModel.Provider != "" && !c.modelRefValid(c.JudgeModel) {
+	// Same half-configured guard as seat refs: a judge ref naming only a
+	// model (or only a provider) must fail here, not silently pass.
+	if (c.JudgeModel.Provider != "" || c.JudgeModel.Model != "") && !c.modelRefValid(c.JudgeModel) {
 		return fmt.Errorf("judge_model: %s references an unknown provider/model", c.JudgeModel.String())
 	}
 	return nil

@@ -3,6 +3,7 @@ package scout
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -229,5 +230,47 @@ func TestDefaultsFill(t *testing.T) {
 	cfg.defaults()
 	if cfg.Language != "en" {
 		t.Fatalf("defaults = %+v", cfg)
+	}
+}
+
+// A half-configured judge ref (model named, provider missing) must fail
+// validation exactly like a seat ref does — a silent pass would surface
+// as a mid-run provider lookup error instead of a config error.
+func TestValidateJudgeHalfConfigured(t *testing.T) {
+	c := &Config{
+		Providers: []ProviderConfig{{Name: "p", BaseURL: "http://x", APIKeyEnv: "K", Models: []string{"m1"}}},
+	}
+	c.JudgeModel = ModelRef{Model: "m1"}
+	if err := c.Validate(); err == nil {
+		t.Fatal("judge ref without provider must fail validation")
+	}
+	c.JudgeModel = ModelRef{Provider: "p", Model: "m1"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("complete judge ref must pass: %v", err)
+	}
+}
+
+// SaveUser must leave an EXISTING user file owner-only: WriteFile's perm
+// applies at creation only. Windows cannot represent POSIX perms, so the
+// assertion is Unix-only; the chmod call itself is best-effort there.
+func TestSaveUserChmodExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	withUserConfigPath(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, ConfigFileName), []byte("junk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &Config{Providers: []ProviderConfig{{Name: "p", BaseURL: "http://x", APIKeyEnv: "K", Models: []string{"m1"}}}}
+	if err := c.SaveUser(); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	fi, err := os.Stat(filepath.Join(dir, ConfigFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("existing user config must be owner-only, got %s", fi.Mode())
 	}
 }
