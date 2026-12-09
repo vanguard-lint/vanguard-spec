@@ -55,6 +55,7 @@ func ReferenceCheck(artifact string, workspaceRoot string, artifactDir string, t
 	// example containing `go.mod` or `config.yaml` must not become a
 	// PHANTOM_REF. The lint stage already excludes fences; stay consistent.
 	fenced := fencedLines(lines)
+	toolsSection := toolsSectionLines(lines)
 	for i, line := range lines {
 		if fenced[i] {
 			continue
@@ -81,6 +82,13 @@ func ReferenceCheck(artifact string, workspaceRoot string, artifactDir string, t
 					rep.Refs = append(rep.Refs, ref)
 					continue
 				}
+				if artifactDir != "" && verifyPath(artifactDir, val) == nil {
+					// A document outside the workspace root referencing a
+					// sibling in its own directory: containment against the
+					// doc's directory is the only usable root.
+					rep.Refs = append(rep.Refs, ref)
+					continue
+				}
 				if companionDeclared(line) {
 					// The line itself disclaims the reference. It stays
 					// reported — as a MINOR finding downstream — because a
@@ -104,15 +112,20 @@ func ReferenceCheck(artifact string, workspaceRoot string, artifactDir string, t
 				continue
 			}
 			key := "tool:" + val
+			// A bare backticked word is only a tool mention when it sits in
+			// the artifact's own tools section — from a tools heading to the
+			// next heading at or above its level. Elsewhere ("set `debug`
+			// to `true`") it is prose noise, and a document describing
+			// another agent's toolkit outside its tools section stays out
+			// of the report. The scope check runs before the seen-mark so
+			// an earlier prose occurrence cannot bury the in-section one.
+			if !toolsSection[i] {
+				continue
+			}
 			if seen[key] || toolSet[val] {
 				continue
 			}
 			seen[key] = true
-			// A bare backticked word is only treated as a tool mention when a
-			// tools section exists in the artifact; otherwise it is noise.
-			if !mentionsToolsSection(lines) {
-				continue
-			}
 			rep.Unresolved = append(rep.Unresolved, Ref{Type: "tool", Value: val, Line: i + 1,
 				Reason: "not in the scout tool registry"})
 		}
@@ -167,13 +180,26 @@ func verifyPath(root, ref string) error {
 	return nil
 }
 
-// mentionsToolsSection reports whether any heading mentions tools.
-func mentionsToolsSection(lines []string) bool {
-	for _, line := range lines {
+// toolsSectionLines marks the lines of tools sections: from a heading whose
+// name contains "tool" to the next heading at or above that heading's level.
+// Only tokens inside such a section are candidate tool mentions — a flag
+// named `debug` in prose is never one.
+func toolsSectionLines(lines []string) []bool {
+	out := make([]bool, len(lines))
+	inTools, level := false, 0
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") && strings.Contains(strings.ToLower(trimmed), "tool") {
-			return true
+		if strings.HasPrefix(trimmed, "#") {
+			l := len(trimmed) - len(strings.TrimLeft(trimmed, "#"))
+			name := strings.ToLower(strings.TrimSpace(strings.TrimLeft(trimmed, "#")))
+			switch {
+			case inTools && l <= level:
+				inTools = false
+			case !inTools && strings.Contains(name, "tool"):
+				inTools, level = true, l
+			}
 		}
+		out[i] = inTools
 	}
-	return false
+	return out
 }

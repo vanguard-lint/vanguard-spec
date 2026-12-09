@@ -52,3 +52,43 @@ func TestReferenceCheckSkipsFencedBlocks(t *testing.T) {
 		}
 	}
 }
+
+// Bare backticked tokens count as tool mentions only inside the artifact's
+// own tools section — from a tools heading to the next heading at or above
+// its level. Elsewhere ("set `debug` to `true`") they are prose noise: the
+// guard used to fire on any heading mentioning tools, turning every
+// lowercase token in the whole document into a finding.
+func TestToolMentionsScopedToToolsSection(t *testing.T) {
+	artifact := "# Intro\n\nSet `debugflag` to `true` here.\n\n" +
+		"## Tools\n\nRun `phantomtool` over the corpus.\n\n" +
+		"### Notes\n\n`phantomtool` again — a deeper heading stays inside.\n\n" +
+		"## Elsewhere\n\n`phantomtool` out here is prose again.\n"
+	rep := ReferenceCheck(artifact, ".", ".", scoutToolNames())
+	var got []string
+	for _, r := range rep.Unresolved {
+		if r.Type == "tool" {
+			got = append(got, r.Value)
+		}
+	}
+	if len(got) != 1 || got[0] != "phantomtool" {
+		t.Fatalf("only in-section tokens may be tool mentions, got %v", got)
+	}
+}
+
+// A document OUTSIDE the workspace root referencing a sibling in its own
+// directory: containment against the doc's directory is the only usable
+// root there (regression — the artifactDir fallback branch was dropped).
+func TestReferenceCheckOutsideRootSibling(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "spec.md"), []byte("sibling"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep := ReferenceCheck("Read `spec.md` first.\n", root, outside, scoutToolNames())
+	if len(rep.Unresolved) != 0 {
+		t.Fatalf("sibling of an out-of-root doc must resolve, got %+v", rep.Unresolved)
+	}
+	if len(rep.Refs) != 1 || rep.Refs[0].Value != "spec.md" {
+		t.Fatalf("sibling ref missing from refs: %+v", rep.Refs)
+	}
+}

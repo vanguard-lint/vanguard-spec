@@ -120,6 +120,13 @@ type Cluster struct {
 	Quote       string        `json:"quote,omitempty"`
 	Rationale   string        `json:"rationale,omitempty"`
 	Fixes       []FixProposal `json:"fixes,omitempty"`
+
+	// severityMech records whether the member that set the cluster's
+	// severity was itself mechanically evidenced. Mechanical evidence may
+	// self-confirm a cluster only when it also set the severity: a seat's
+	// MAJOR must keep its judge round even when a mechanical MINOR rides
+	// the same span. Unexported: report-internal, never serialized.
+	severityMech bool
 }
 
 // LintHit is one mechanical check result (design: mechanical, not gates).

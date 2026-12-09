@@ -60,10 +60,44 @@ func TestCloseVerdictsMechanicalConfirms(t *testing.T) {
 	cfg := scoutTestConfig("http://unused") // Validate needs a provider; no calls happen
 	cfg.defaults()
 	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
-	clusters := []Cluster{{Kind: KindPhantomRef, Severity: SeverityMajor, Evidence: EvidenceMechanical}}
-	caller.closeVerdicts(context.Background(), "artifact", clusters, nil)
+	// Built through clusterFindings like production: the mechanical member
+	// sets the severity, so it may self-confirm.
+	f := mkFinding("F001", "refs", KindPhantomRef, SeverityMajor, EvidenceMechanical, LineSpan{1, 2})
+	clusters := clusterFindings([]Finding{f})
+	caller.closeVerdicts(context.Background(), "artifact", clusters, []Finding{f})
+	if len(clusters) != 1 || clusters[0].Verdict != VerdictConfirmed {
+		t.Fatalf("mechanical evidence that sets the severity must confirm, got %+v", clusters)
+	}
+}
+
+// A disclaimed mechanical MINOR riding a seat-raised MAJOR cluster must not
+// turn the seat's claim into a judge-free CONFIRMED blocker: mechanical
+// evidence self-confirms only when it set the severity.
+func TestCloseVerdictsMixedSeverityStaysWithJudge(t *testing.T) {
+	mech := mkFinding("F001", "refs", KindPhantomRef, SeverityMinor, EvidenceMechanical, LineSpan{10, 12})
+	seat := mkFinding("F002", "implementer", KindPhantomRef, SeverityMajor, EvidenceQuoted, LineSpan{10, 14})
+	clusters := clusterFindings([]Finding{mech, seat})
+	if len(clusters) != 1 {
+		t.Fatalf("overlapping same-kind findings must cluster, got %+v", clusters)
+	}
+	if clusters[0].severityMech {
+		t.Fatal("the seat member set the severity; mechanical must not own it")
+	}
+	t.Setenv("SCOUT_TEST_KEY", "test-key")
+	calls := 0
+	baseURL := newMockLLM(t, func(system, user, model string) string {
+		calls++
+		return `{"verdict":"CONFIRMED","rationale":"quote matches the artifact"}`
+	})
+	cfg := scoutTestConfig(baseURL)
+	cfg.defaults()
+	caller := newModelCaller(cfg, nil, &UsageTotals{}, &[]string{})
+	caller.closeVerdicts(context.Background(), "artifact", clusters, []Finding{mech, seat})
+	if calls != 1 {
+		t.Fatalf("mixed cluster must reach the judge exactly once, got %d calls", calls)
+	}
 	if clusters[0].Verdict != VerdictConfirmed {
-		t.Fatalf("mechanical evidence must confirm, got %s", clusters[0].Verdict)
+		t.Fatalf("judge verdict must land, got %s (%s)", clusters[0].Verdict, clusters[0].ClosingRule)
 	}
 }
 
@@ -395,8 +429,9 @@ func TestUncorroboratedAbsenceSkipsJudge(t *testing.T) {
 }
 
 // The span-width cap: overlapping same-kind findings merge only while the
-// union stays reviewable; a giant-span finding clusters alone instead of
-// absorbing everything of its kind.
+// union stays reviewable; a finding that would grow the union past the cap
+// clusters alone. One fully inside the cluster's span still joins — the
+// two-seat corroboration rule survives for nested evidence.
 func TestClusterSpanWidthCap(t *testing.T) {
 	narrow := []Finding{
 		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{10, 14}),
@@ -416,12 +451,23 @@ func TestClusterSpanWidthCap(t *testing.T) {
 		t.Fatalf("a union past the cap must not merge, got %+v", split)
 	}
 
-	alone := []Finding{
+	// Contained evidence joins a wide cluster: it grows nothing.
+	contained := []Finding{
 		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, maxClusterSpan + 10}),
 		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{5, 6}),
 	}
-	solo := clusterFindings(alone)
+	kept := clusterFindings(contained)
+	if len(kept) != 1 || len(kept[0].Members) != 2 || kept[0].Span.ToLine != maxClusterSpan+10 {
+		t.Fatalf("a nested finding must join the wide cluster, got %+v", kept)
+	}
+
+	// Expanding evidence does not: the union would blow past the cap.
+	growing := []Finding{
+		mkFinding("F001", "implementer", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{1, maxClusterSpan + 10}),
+		mkFinding("F002", "clarity", KindAmbiguous, SeverityMajor, EvidenceQuoted, LineSpan{maxClusterSpan + 5, maxClusterSpan + 20}),
+	}
+	solo := clusterFindings(growing)
 	if len(solo) != 2 {
-		t.Fatalf("a wide-span finding must cluster alone, got %+v", solo)
+		t.Fatalf("a growth past the cap must not merge, got %+v", solo)
 	}
 }

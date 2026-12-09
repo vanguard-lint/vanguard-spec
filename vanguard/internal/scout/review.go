@@ -76,13 +76,14 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 				Rationale: "reference does not resolve: " + r.Reason,
 			})
 		case "tool":
-			// A tool mention outside the registry is the same failure shape
-			// as a missing file: the described workflow cannot run as
-			// written. The tools-section guard upstream already keeps
-			// casual mentions out of this list.
+			// A tool mention that survived the tools-section scope and the
+			// registry still leaves the described workflow questionable —
+			// but bare tokens are noisy by nature, so it stays MINOR:
+			// reported, never a blocker on its own. Seats may still raise
+			// MAJOR for a genuinely unrunnable workflow.
 			mech = append(mech, Finding{
 				Seat: "refs",
-				Kind: KindPhantomRef, Severity: SeverityMajor, Evidence: EvidenceMechanical,
+				Kind: KindPhantomRef, Severity: SeverityMinor, Evidence: EvidenceMechanical,
 				Span: LineSpan{FromLine: r.Line, ToLine: r.Line}, Quote: r.Value,
 				Rationale: "tool reference does not resolve: " + r.Reason,
 			})
@@ -186,15 +187,27 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 		}
 		wg.Wait()
 	}
-	// firstClaim picks the gate claim in roster order among responded
-	// comprehension instances — deterministic, scheduling never decides.
+	// firstClaim picks the gating claim in roster order among responded
+	// comprehension instances: the first BLOCKED claim wins — a later
+	// instance's blocked claim must not be buried by an earlier instance
+	// that responded without one — and with no blocked claim the earliest
+	// instance's claim rides along. Either way the judge still verifies
+	// the claim, so an over-eager block costs a judge call, never a wrong
+	// stop. Deterministic; scheduling never decides.
 	firstClaim := func() *CompClaim {
+		var first *CompClaim
 		for _, c := range claims {
-			if c != nil {
+			if c == nil {
+				continue
+			}
+			if c.Blocked {
 				return c
 			}
+			if first == nil {
+				first = c
+			}
 		}
-		return nil
+		return first
 	}
 
 	// Phase 1 — the comprehension gate (design §Run pipeline): the seat
@@ -241,7 +254,7 @@ func Review(ctx context.Context, cfg *Config, opts ReviewOptions) (*RunReport, *
 				if cl.Verdict != "" {
 					continue
 				}
-				if cl.Evidence.Rank() >= EvidenceMechanical.Rank() {
+				if cl.Evidence.Rank() >= EvidenceMechanical.Rank() && cl.severityMech {
 					cl.Verdict = VerdictConfirmed
 					cl.ClosingRule = "mechanical evidence (code gate)"
 				} else {

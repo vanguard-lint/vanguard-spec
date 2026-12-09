@@ -35,9 +35,12 @@ func clusterFindings(findings []Finding) []Cluster {
 			if !c.Span.Overlaps(f.Span) || c.Kind != f.Kind {
 				continue
 			}
-			// Span-width cap: a one wide-span finding must not absorb every
-			// narrow one of its kind into a single cluster — the union stays
-			// a reviewable excerpt, or the finding clusters alone.
+			// Span-width cap: a wide-span finding must not absorb every
+			// narrow one of its kind into a single cluster — the union
+			// stays a reviewable excerpt, or the finding clusters alone.
+			// A finding fully inside the cluster's span still joins: it
+			// grows nothing, so the two-seat corroboration rule survives
+			// for nested evidence.
 			u := c.Span
 			if f.Span.FromLine < u.FromLine {
 				u.FromLine = f.Span.FromLine
@@ -45,7 +48,8 @@ func clusterFindings(findings []Finding) []Cluster {
 			if f.Span.ToLine > u.ToLine {
 				u.ToLine = f.Span.ToLine
 			}
-			if u.ToLine-u.FromLine+1 > maxClusterSpan {
+			grows := f.Span.FromLine < c.Span.FromLine || f.Span.ToLine > c.Span.ToLine
+			if u.ToLine-u.FromLine+1 > maxClusterSpan && grows {
 				continue
 			}
 			c.Members = append(c.Members, f.ID)
@@ -58,6 +62,11 @@ func clusterFindings(findings []Finding) []Cluster {
 				// the severity, not from whoever raised evidence.
 				c.Quote = f.Quote
 				c.Rationale = f.Rationale
+				// Track whether mechanical evidence owns the severity:
+				// mechanical evidence may self-confirm only then (a
+				// disclaimed MINOR riding a seat's MAJOR must not turn
+				// the cluster into a mechanical CONFIRMED blocker).
+				c.severityMech = f.Evidence.Rank() >= EvidenceMechanical.Rank()
 			}
 			if f.Evidence.Rank() > c.Evidence.Rank() {
 				// Evidence rank alone must not steal the quote/rationale:
@@ -88,6 +97,7 @@ func clusterFindings(findings []Finding) []Cluster {
 				Quote:     f.Quote,
 				Rationale: f.Rationale,
 			}
+			nc.severityMech = f.Evidence.Rank() >= EvidenceMechanical.Rank()
 			if f.Fix != nil {
 				nc.Fixes = []FixProposal{*f.Fix}
 			}
@@ -140,7 +150,11 @@ func (c *modelCaller) closeVerdicts(ctx context.Context, artifact string, cluste
 	for i := range clusters {
 		cl := &clusters[i]
 		switch {
-		case cl.Evidence.Rank() >= EvidenceMechanical.Rank():
+		case cl.Evidence.Rank() >= EvidenceMechanical.Rank() && cl.severityMech:
+			// Mechanical evidence confirms only when it also set the
+			// severity. A mechanical MINOR (a disclaimed ref) inside a
+			// seat-raised MAJOR cluster must not turn the seat's claim
+			// into a judge-free CONFIRMED blocker.
 			cl.Verdict = VerdictConfirmed
 			cl.ClosingRule = "mechanical evidence (code gate)"
 		case cl.Severity == SeverityMajor && absenceKind(cl.Kind) && len(cl.Seats) < 2:
