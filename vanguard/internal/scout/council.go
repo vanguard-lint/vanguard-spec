@@ -40,9 +40,10 @@ func clusterFindings(findings []Finding) []Cluster {
 					c.Rationale = f.Rationale
 				}
 				if f.Evidence.Rank() > c.Evidence.Rank() {
+					// Evidence rank alone must not steal the quote/rationale:
+					// they belong to the member that set the severity, so the
+					// report shows the claim the severity verdict rests on.
 					c.Evidence = f.Evidence
-					c.Quote = f.Quote
-					c.Rationale = f.Rationale
 				}
 				if f.Span.FromLine < c.Span.FromLine {
 					c.Span.FromLine = f.Span.FromLine
