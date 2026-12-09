@@ -1,4 +1,4 @@
-﻿package main
+package main
 
 // Live probe: drive the agentloop AND a raw SSE read against a real
 // endpoint, logging every event with a timestamp. Diagnostic tooling for
@@ -54,9 +54,9 @@ func main() {
 	agent := agentloop.NewReactLoopAgent(cfg, stream, store)
 	lastThink, lastText := 0, 0
 	res, err := agent.RunTurn(context.Background(), agentloop.TurnInput{
-		SessionID:  "probe-zombie",
-		Prompt:     prompt,
-		MaxTokens:  32768,
+		SessionID: "probe-zombie",
+		Prompt:    prompt,
+		MaxTokens: 32768,
 		OnEvent: func(ev agentloop.LoopEvent) {
 			switch ev.Kind {
 			case agentloop.LoopEventThinkingDelta:
@@ -91,7 +91,8 @@ func rawSSE(endpoint, key, model, prompt string) {
 		fmt.Printf("[%s] raw ERR %v\n", stamp(), err)
 		return
 	}
-	defer resp.Body.Close()
+	// Drain-only close on a diagnostic read path: nothing to act on.
+	defer func() { _ = resp.Body.Close() }()
 	fmt.Printf("[%s] raw status=%d ct=%s\n", stamp(), resp.StatusCode, resp.Header.Get("Content-Type"))
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)

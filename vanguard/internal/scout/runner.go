@@ -229,8 +229,8 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 		case errors.As(err, &verr):
 			class = "validation"
 		}
-		switch {
-		case class == "rate_limit":
+		switch class {
+		case "rate_limit":
 			// Capacity failure: extend the budget once and keep riding
 			// the storm — later attempts are what the wide budget is
 			// for, whatever errors the pool interleaves into it. The
@@ -242,7 +242,7 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 				deadline = time.Now().Add(rateLimitWindow)
 			}
 			budget = rateLimitAttempts
-		case class == "empty":
+		case "empty":
 			// An empty answer spends tokens, but with wake-up steering
 			// each window chains its partial reasoning into the next
 			// attempt - the budget buys progress, not repeated waste.
@@ -255,18 +255,19 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 			if budget < emptyAttempts {
 				budget = emptyAttempts
 			}
+		case "validation":
+			// A malformed answer spends tokens and is not part of
+			// the storm: the tight budget applies even mid-ride,
+			// counted in its own failures.
+			validationFails++
+			if validationFails >= otherAttempts {
+				ans, terr := exhaust(lastErr, lastAnswer)
+				c.log.Exhausted(seq, sessionTag, "validation budget spent", terr)
+				return ans, terr
+			}
 		default:
-			if class == "validation" {
-				// A malformed answer spends tokens and is not part of
-				// the storm: the tight budget applies even mid-ride,
-				// counted in its own failures.
-				validationFails++
-				if validationFails >= otherAttempts {
-					ans, terr := exhaust(lastErr, lastAnswer)
-					c.log.Exhausted(seq, sessionTag, "validation budget spent", terr)
-					return ans, terr
-				}
-			} else if attempt+1 >= otherAttempts && budget < rateLimitAttempts {
+			// Transport, context, unknown: the tight budget applies.
+			if attempt+1 >= otherAttempts && budget < rateLimitAttempts {
 				ans, terr := exhaust(lastErr, lastAnswer)
 				c.log.Exhausted(seq, sessionTag, "attempt budget spent", terr)
 				return ans, terr
@@ -459,19 +460,6 @@ func repairContext(err error) string {
 			"\nFix exactly that problem and return ONLY the corrected strict JSON object; no prose before or after."
 	}
 	return ""
-}
-
-// continuationPrompt builds the retry turn's steering message for an
-// in-session retry: the original task lives in the session history, so the
-// retry only names what went wrong and what to produce. Validation
-// failures keep the rc.7 repair text (the failed answer is in history
-// right above); every other class gets a short re-issue instruction — a
-// rate-limited or empty attempt left nothing to repair.
-func continuationPrompt(lastErr error) string {
-	if rc := repairContext(lastErr); rc != "" {
-		return rc
-	}
-	return "The previous attempt failed before producing a usable answer. Retry the task above now and return ONLY the final answer in the required format."
 }
 
 // newSessionAgent builds the agent session one askValidated call runs on:

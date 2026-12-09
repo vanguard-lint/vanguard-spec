@@ -72,7 +72,7 @@ func runScoutReview(format, output, logPath, artifact string) error {
 		if ferr != nil {
 			return fmt.Errorf("open run log: %w", ferr)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		runLog = f
 	}
 	rep, proposals, err := scout.Review(context.Background(), cfg, scout.ReviewOptions{
