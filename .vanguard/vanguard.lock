@@ -16,11 +16,11 @@
       "content_hash": "sha256:9c507f05e148df19b5264fb537dba61549913eae807c117668d5dceeeb0ebc97"
     },
     "command-surface": {
-      "anchor": "ed94bc07535ecf7ec21aa128a17525eb2ff4b338",
-      "observed_at": "2026-12-08T13:31:23Z",
-      "scope_tree_hash": "sha256v2:90da6fbd61c429273ae7b75691436692dc452768242a401cdc17e4ae129b32ef",
+      "anchor": "cf612cc53033badd9008072ade1f459dde6f0cb1",
+      "observed_at": "2026-12-09T03:51:23Z",
+      "scope_tree_hash": "sha256v2:413be816218c23537a7a010204491de7f060d5b3d08d62cc87767064d51998b9",
       "scope_file_count": 3,
-      "content_hash": "sha256:8ae19b5ae7a1440c3dfc7c957494f396acb476580b6aecdee387329e66a8e4da"
+      "content_hash": "sha256:080fb922a370a158a2532a55c111f9a78ead863496fa53e60cf2bb07520cfd07"
     },
     "config": {
       "anchor": "ed94bc07535ecf7ec21aa128a17525eb2ff4b338",
@@ -129,8 +129,8 @@
       "content_hash": "sha256:427a3106063f2054c6dfc2c0bfaa315471f2f4fe793813c4301d33ef91c5d90e"
     },
     "scout": {
-      "anchor": "6bc6f8d00df8831949415c804c4f0c9aa99bb007",
-      "observed_at": "2026-12-09T03:50:54Z",
+      "anchor": "cf612cc53033badd9008072ade1f459dde6f0cb1",
+      "observed_at": "2026-12-09T03:51:24Z",
       "scope_tree_hash": "sha256v2:7a9027f86e8676a79d1eb2c0c2dc3defe041de6bc54671dfe2b32746ccd5dbb3",
       "scope_file_count": 30,
       "content_hash": "sha256:4338b9ea4ca8ee8f213b4a606b9443c56cddf436a4d7540b3b475e0e82383bde"
