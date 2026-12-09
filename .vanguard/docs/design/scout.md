@@ -339,12 +339,16 @@ Evidence discipline is enforced in code, not only in prompts:
   absence.
 - Quotes are verified against the artifact **inside the claimed span**;
   "12 | " prompt-style line-number prefixes are stripped first. A quote that
-  exists elsewhere in the artifact is real text at the wrong location: a
-  same-size window slides across a ±3-line neighborhood of the claimed span,
-  tried nearest the claimed span first (off-by-one spans from the model are
-  common) and a hit rewrites the
-  span in place; only when nothing nearby holds the quote is it downgraded
-  to `opinion`.
+  exists elsewhere in the artifact is real text at the wrong location. It is
+  re-placed in two tiers: first a same-size window slides across a ±3-line
+  neighborhood of the claimed span, tried nearest the claimed span first
+  (off-by-one spans from the model are common); failing that, the same-size
+  window slides across the whole artifact — a hit **re-places the span and
+  keeps `quoted` only when the quote matches exactly one location**; a quote
+  that matches several locations (ambiguous placement) or none (fabricated)
+  is downgraded to `opinion`. The two-tier rule exists because seats
+  routinely emit degenerate spans (line 1) with real quotes from mid-document:
+  the quote itself is the anti-fabrication evidence, the span is bookkeeping.
 - A MAJOR finding whose evidence rank is below `quoted` is capped to MINOR
   before clustering — an opinion-grade MAJOR merged with an INFO/quoted
   member must not produce a MAJOR/quoted cluster.
@@ -494,8 +498,9 @@ traced.
    error before any model call. A configured model reference pointing at an
    unknown provider/model also fails at config time.
 4. Seat quotes text that is not in the artifact, or quotes real text at the
-   wrong span: the span is re-placed when the quote is found nearby;
-   otherwise evidence is downgraded to `opinion` mechanically; opinion alone
+   wrong span: the span is re-placed when the quote is found nearby, or
+   matches exactly one location anywhere in the artifact; otherwise evidence
+   is downgraded to `opinion` mechanically; opinion alone
    can never confirm.
 5. Unreadable artifact: execution error (exit 4).
 6. Judge call fails on a MAJOR cluster (rate limit, empty answer, provider
