@@ -95,12 +95,17 @@ the design canon stays authoritative.
   blocked claim stops the run before the council spends tokens, exit 3,
   while findings — MAJOR included — never stop it),
   chairman clustering with judge verdicts, and the text/json report with
-  the design exit codes 0/3/4. Hardened against red-team findings: PEM key
-  blocks are redacted whole (inline escaped-`\n` forms included, tool output
+  the design exit codes 0/3/4. Hardened against red-team findings: PEM and
+  PGP key
+  blocks are redacted whole (inline escaped-`\n` forms and truncated
+  bodies included, tool output
   included), references resolve against the artifact's own directory with
   same-line disclaimers honored, quote spans are re-placed within a small
   window before a downgrade, and the judge prompt frames the artifact as
-  data, not instructions. Specified by [scout](design/scout.md),
+  data, not instructions. The opt-in `--log` run trace (internal/scout
+  runlog.go) records every model call attempt — prompt, raw answer,
+  error, duration, usage — as JSON lines, without changing any verdict.
+  Specified by [scout](design/scout.md),
   not by a package contract.
 - `internal/agentloop` — the tool-calling loop the scout seats run on:
   sessions, streaming, retries, and the tool surface. Model calls leave
