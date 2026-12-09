@@ -153,6 +153,12 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 		if ctx.Err() != nil {
 			return "", err
 		}
+		if deadlineSet && time.Now().After(deadline) {
+			// Checked at the TOP of every attempt: a storm that raised the
+			// budget must not let interleaved full-token calls ride past
+			// the window too.
+			return exhaust(fmt.Errorf("rate-limit window exceeded after %d attempts: %w", attempt, lastErr), lastAnswer)
+		}
 		switch {
 		case isRateLimitErr(err):
 			// Capacity failure: extend the budget once and keep riding
@@ -164,8 +170,6 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 			if !deadlineSet {
 				deadlineSet = true
 				deadline = time.Now().Add(rateLimitWindow)
-			} else if time.Now().After(deadline) {
-				return exhaust(fmt.Errorf("rate-limit window exceeded after %d attempts: %w", attempt+1, lastErr), "")
 			}
 			budget = rateLimitAttempts
 		case isEmptyErr(err):
@@ -175,7 +179,14 @@ func (c *modelCaller) askValidated(ctx context.Context, ref ModelRef, system, us
 				return exhaust(lastErr, lastAnswer)
 			}
 		default:
-			if attempt+1 >= otherAttempts && budget < rateLimitAttempts {
+			var verr *validateAnswerErr
+			if errors.As(err, &verr) {
+				// A malformed answer spends tokens and is not part of
+				// the storm: the tight budget applies even mid-ride.
+				if attempt+1 >= otherAttempts {
+					return exhaust(lastErr, lastAnswer)
+				}
+			} else if attempt+1 >= otherAttempts && budget < rateLimitAttempts {
 				return exhaust(lastErr, lastAnswer)
 			}
 		}

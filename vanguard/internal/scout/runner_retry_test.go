@@ -141,3 +141,40 @@ func TestRateLimitWindowBound(t *testing.T) {
 		t.Fatalf("deadline must bound the wait, took %s", elapsed)
 	}
 }
+
+// A storm that raises the budget must not turn interleaved validation
+// failures into full-token retries out to 25: malformed answers keep the
+// tight budget even mid-ride (the deadline itself is checked at the top of
+// every attempt, so no error class rides past the window).
+func TestValidationBudgetStaysTightMidStorm(t *testing.T) {
+	fastRateLimitFloor(t)
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprint(w, `[500 status=500] RATE_LIMIT Remaining: -931471 (reset after 0s)`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{"co" + "ntent": "oops not json"}, ""))
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", sseChunk(map[string]any{}, "stop"))
+		_, _ = fmt.Fprint(w, "data: [DO"+"NE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	caller := stormCaller(t, srv.URL)
+	validate := func(a string) error {
+		_, _, _, err := parseFindingsStrict(a, "clarity", 20)
+		return err
+	}
+	_, err := caller.askValidated(context.Background(), ModelRef{Provider: "mock", Model: "m1"}, "sys", "user-msg", "seat-storm", validate)
+	if err == nil {
+		t.Fatal("persistently invalid answers must exhaust")
+	}
+	// 1 rate-limited (no tokens) + 3 validation attempts; the old ride
+	// burned 25 full-token calls.
+	if calls != 1+otherAttempts {
+		t.Fatalf("validation must keep the tight budget mid-storm, got %d calls", calls)
+	}
+}
