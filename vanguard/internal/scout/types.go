@@ -139,10 +139,11 @@ type RefReport struct {
 
 // Ref is one extracted reference from the artifact.
 type Ref struct {
-	Type   string `json:"type"` // path | tool | model
-	Value  string `json:"value"`
-	Line   int    `json:"line,omitempty"`
-	Reason string `json:"reason,omitempty"` // why unresolved
+	Type       string `json:"type"` // path | tool | model
+	Value      string `json:"value"`
+	Line       int    `json:"line,omitempty"`
+	Reason     string `json:"reason,omitempty"`     // why unresolved
+	Disclaimed bool   `json:"disclaimed,omitempty"` // the line itself disclaims the reference; findings downgrade to MINOR
 }
 
 // CompClaim carries the comprehension seat's top-level report deliverables:

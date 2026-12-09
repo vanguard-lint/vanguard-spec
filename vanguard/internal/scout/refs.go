@@ -40,6 +40,15 @@ func ReferenceCheck(artifact string, workspaceRoot string, artifactDir string, t
 	for _, t := range toolNames {
 		toolSet[t] = true
 	}
+	// artifact is the document CONTENT; the document's own directory is
+	// artifactDir. Relative refs are usually written relative to that
+	// directory ("../README.md" from docs/x.md), so resolution joins them
+	// there — contained against the workspace root.
+	docDir := ""
+	if artifactDir != "" {
+		docDir, _ = filepath.Abs(artifactDir)
+	}
+	rootAbs, _ := filepath.Abs(workspaceRoot)
 	lines := strings.Split(artifact, "\n")
 	seen := map[string]bool{}
 	// Fenced code blocks are quoted material, not live references: a shell
@@ -62,25 +71,24 @@ func ReferenceCheck(artifact string, workspaceRoot string, artifactDir string, t
 			seen[key] = true
 			ref := Ref{Type: "path", Value: val, Line: i + 1}
 			if err := verifyPath(workspaceRoot, val); err != nil {
-				resolved := false
 				if filepath.IsAbs(val) {
 					// System paths in specs are ordinary prose, not refs
 					// into this workspace.
-					resolved = true
-				} else if docResolved(docDirOf(artifact, workspaceRoot), workspaceRoot, val) {
-					// Relative refs are usually written relative to the
-					// DOC's own directory ("../README.md" from docs/x.md):
-					// resolve there, contain against the workspace root.
-					resolved = true
-				} else if artifactDir != "" && artifactDir != workspaceRoot && verifyPath(artifactDir, val) == nil {
-					resolved = true
-				} else if companionDeclared(line) {
-					// The line itself disclaims the reference: context, not
-					// a workspace artifact.
-					resolved = true
-				}
-				if resolved {
 					rep.Refs = append(rep.Refs, ref)
+					continue
+				}
+				if docDir != "" && docResolved(docDir, rootAbs, val) {
+					rep.Refs = append(rep.Refs, ref)
+					continue
+				}
+				if companionDeclared(line) {
+					// The line itself disclaims the reference. It stays
+					// reported — as a MINOR finding downstream — because a
+					// phrase match must never silently bury a real phantom
+					// ref, but a disclaimer line can never drive exit 3.
+					ref.Reason = "the line itself disclaims this reference"
+					ref.Disclaimed = true
+					rep.Unresolved = append(rep.Unresolved, ref)
 					continue
 				}
 				ref.Reason = err.Error()
@@ -121,17 +129,9 @@ var moduleOrURLRe = regexp.MustCompile(`^[a-z][a-z0-9-]*\.[a-z]{2,}/|://`)
 // doc's dependency list was flagged as phantom files).
 func isModuleOrURL(s string) bool { return moduleOrURLRe.MatchString(s) }
 
-// docDirOf returns the absolute directory of the artifact under review.
-func docDirOf(artifact, workspaceRoot string) string {
-	d := filepath.Dir(artifact)
-	if !filepath.IsAbs(d) {
-		d = filepath.Join(workspaceRoot, d)
-	}
-	return d
-}
-
 // docResolved reports whether ref exists when read relative to the DOC's
-// own directory, while staying inside the workspace root.
+// own directory, while staying inside the workspace root. Both arguments
+// must already be absolute.
 func docResolved(docDir, root, ref string) bool {
 	if docDir == "" || docDir == "." {
 		return false
@@ -146,9 +146,8 @@ func docResolved(docDir, root, ref string) bool {
 }
 
 // companionDeclared reports whether the line containing the path explicitly
-// disclaims the reference — context, not a workspace artifact (rc.9
-// red-team: every planted false positive carried its disclaimer on the
-// same line).
+// disclaims the reference. English-only today: a disclaimer in another
+// language leaves the finding MAJOR, which is the safe direction.
 var companionRe = regexp.MustCompile(`(?i)(nothing in this|does not duplicate|does not require|no changes are required|not required (?:by|here)|out of scope)`)
 
 func companionDeclared(line string) bool { return companionRe.MatchString(line) }
