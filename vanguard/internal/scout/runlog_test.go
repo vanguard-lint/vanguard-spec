@@ -42,7 +42,7 @@ func TestRunLogResultCarriesCacheRead(t *testing.T) {
 	}
 	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
 		var ev struct {
-			Event    string `json:"event"`
+			Event     string `json:"event"`
 			CacheRead *int64 `json:"cache_read_tokens"`
 		}
 		if json.Unmarshal([]byte(line), &ev) != nil || ev.Event != "result" {

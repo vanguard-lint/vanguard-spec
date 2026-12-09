@@ -333,7 +333,6 @@ func TestValidationBudgetNotSpentByEarlierStorm(t *testing.T) {
 	}
 }
 
-
 // DSH-verified retry contract (packages/llm/llm-retry/tests/
 // transport-recovery.spec.ts):
 //   - a transport-failed attempt commits nothing, so the retry re-issues
