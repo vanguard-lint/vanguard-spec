@@ -150,7 +150,9 @@ is spent:
 6. **Comprehension gate** — the comprehension seat runs first, alone, and
    its answer carries the paraphrase plus a `blocked` claim. Multiple
    comprehension instances report their paraphrases in roster order, and
-   the earliest roster instance's claim gates the run — never goroutine
+   the first blocked claim in roster order gates the run - an earlier
+   instance without a claim never buries a later instance's block, and
+   the judge still verifies either way - never goroutine
    completion order. `blocked` is
    reserved for connection failure in the strict sense: the content of a
    required step lives in material the envelope does not contain, so the
@@ -172,9 +174,13 @@ is spent:
    When the run continues past the gate, the comprehension seat's
    findings join the same clustering.
 8. **Chairman** — cluster same-kind overlapping findings, then verdicts:
-   mechanical evidence confirms, every MAJOR cluster goes to the judge
-   (a lone seat included — the loophole seat is alone by rule), everything
-   non-MAJOR stays UNVERIFIED_SUSPICION.
+   mechanical evidence confirms only when it also set the cluster's
+   severity (a mechanical MINOR — a disclaimed ref — riding a seat's
+   MAJOR must keep its judge round), every MAJOR cluster goes to the
+   judge (a lone seat included — the loophole seat is alone by rule),
+   everything non-MAJOR stays UNVERIFIED_SUSPICION. A merged span stays
+   within a reviewable width; a finding fully inside the cluster's span
+   still joins, so two-seat corroboration survives for nested evidence.
 9. **Judge** — anonymous verification for the targeted clusters.
 10. **Report** - text to stdout or JSON via `-o`; exit 0 clean, 3 when open
     MAJOR clusters remain (a gate-stopped run exits here), 4 on execution
@@ -242,9 +248,12 @@ that explicitly disclaims the reference ("nothing in this ...",
 "does not require ...") keeps the finding visible but downgrades it to
 MINOR — a phrase match must never decide a blocker in either direction.
 Unresolved references become `PHANTOM_REF` findings (E3) without
-any seat vote — path references and tool mentions alike: a tool named
-outside the registry leaves the described workflow unrunnable, exactly
-like a missing file.
+any seat vote - path references by name, and bare backticked tokens as
+tool mentions only inside the artifact's own tools section (a tools
+heading up to the next heading at its level): elsewhere they are prose
+noise, never findings. An unresolved tool mention is a MINOR mechanical
+finding - reported, never a blocker on its own; a seat may still raise
+MAJOR for a genuinely unrunnable workflow.
 
 ### Council — seats, evidence, chairman
 
@@ -341,9 +350,11 @@ Evidence discipline is enforced in code, not only in prompts:
 span (severity escalates to the strongest member rank; the cluster quote and
 rationale come from the member that sets the severity, not from whoever
 raised the strongest evidence; a merged span stays within a reviewable
-width — past the cap a finding clusters alone instead of absorbing its
-kind), then applies the verdict
-table: mechanical evidence (mechanical checks only) → `CONFIRMED`; every
+width — a finding that would grow the union past the cap clusters alone,
+but one fully inside the cluster's span still joins), then applies the
+verdict table: mechanical evidence confirms only when the mechanically
+evidenced member also set the severity — a disclaimed MINOR riding a
+seat's MAJOR keeps its judge round; every
 MAJOR cluster → parallel anonymous judge calls (never a same-family model as
 either side) → `CONFIRMED` or `REJECTED`; non-MAJOR clusters →
 `UNVERIFIED_SUSPICION` (no judge spend on severities that cannot drive the
@@ -420,7 +431,7 @@ traced.
 ### Error cases (failures of scout itself)
 
 1. Provider unreachable, rate-limited, or empty answer: the affected call is
-   retried adaptively — a class-weighted retry budget — rate-limit failures may run to 25 attempts because a rejected request costs no tokens and a shared pool’s red windows outlast any small budget; empty answers keep three attempts because they spend tokens and are not cured by waiting — waiting out a provider-stated rate-limit reset window and backing off rising for empty answers; a retry after an empty answer says so in the prompt. Riding red windows is bounded in wall clock: a pool that stays red past the window fails the call, the seat's vote is discarded, and the run continues degraded. A persistent failure discards that seat's
+   retried adaptively — a class-weighted retry budget — rate-limit failures may run to 25 attempts because a rejected request costs no tokens and a shared pool’s red windows outlast any small budget; empty answers keep three attempts because they spend tokens and are not cured by waiting — waiting out a provider-stated rate-limit reset window and backing off rising for empty answers; a retry after an empty answer says so in the prompt. Riding red windows is bounded in wall clock: the window is checked before every attempt, whatever error class the pool interleaves into the ride — malformed answers keep the tight budget (they spend tokens and are not storm artifacts), and a pool that stays red past the window fails the call, the seat's vote is discarded, and the run continues degraded. A persistent failure discards that seat's
    vote, records a warning, and the run continues with the remaining seats.
    If no seat at all responds, the run is an execution failure (exit 4),
    never a silent "clean".
