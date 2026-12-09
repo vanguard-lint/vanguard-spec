@@ -59,12 +59,18 @@ var secretPatterns = []struct {
 // dashes (an encrypted key's "DEK-Info: ...") cannot break the match.
 var keyBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`)
 
-// openKeyBlockRe catches a BEGIN header with no END behind it — truncated
-// JSON or tool output cut mid-block. Everything from the surviving header
-// to the end of the text is treated as key body and masked (fail closed);
-// it only ever fires after keyBlockRe, so a complete block never leaves a
-// BEGIN behind.
-var openKeyBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*`)
+// openKeyBodyRe catches a BEGIN header with a real key body behind it and
+// no END — truncated JSON or tool output cut mid-block. Everything from the
+// surviving header to the end of the text is treated as key body and masked
+// (fail closed); the 40-char base64 run distinguishes an actual key body
+// from prose that merely mentions the header form. It only ever fires after
+// keyBlockRe, so a complete block never leaves a BEGIN behind.
+var openKeyBodyRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----\s*[A-Za-z0-9+/=]{40,}[\s\S]*`)
+
+// loneKeyHeaderRe masks a surviving header MENTION (no key body after it):
+// only the header line itself is redacted, so a security spec that talks
+// about the PEM format keeps its content.
+var loneKeyHeaderRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)
 
 // maskKeyBlocks replaces every key block (raw multiline or inline) with a
 // redaction marker and reports one hit per block. The replacement keeps the
@@ -82,23 +88,37 @@ func maskKeyBlocks(s string) (string, []LintHit) {
 	out := keyBlockRe.ReplaceAllStringFunc(s, func(m string) string {
 		return "[REDACTED:private_key_block]" + strings.Repeat("\n", strings.Count(m, "\n"))
 	})
-	// A BEGIN that survived has no END behind it (truncated JSON, tool
-	// output cut mid-block): fail closed — everything from the header is
-	// key body. Newline counts survive so line numbers stay aligned.
-	if loc := openKeyBlockRe.FindStringIndex(out); loc != nil {
+	// A BEGIN that survived has no END behind it. With a key body after
+	// the header, fail closed — everything from the header is key body.
+	// A bare mention in prose loses only its own line: masking to the end
+	// of a spec that merely talks about the PEM format would silently
+	// truncate the review.
+	if loc := openKeyBodyRe.FindStringIndex(out); loc != nil {
 		hits = append(hits, LintHit{Gate: CheckSecrets, Line: 1 + strings.Count(out[:loc[0]], "\n"),
 			Rule: "private_key_block", Severity: SeverityInfo,
 			Detail: "unterminated key block redacted before model calls"})
-		out = openKeyBlockRe.ReplaceAllStringFunc(out, func(m string) string {
+		out = openKeyBodyRe.ReplaceAllStringFunc(out, func(m string) string {
 			return "[REDACTED:private_key_block]" + strings.Repeat("\n", strings.Count(m, "\n"))
 		})
 	}
+	for _, loc := range loneKeyHeaderRe.FindAllStringIndex(out, -1) {
+		hits = append(hits, LintHit{Gate: CheckSecrets, Line: 1 + strings.Count(out[:loc[0]], "\n"),
+			Rule: "private_key_header", Severity: SeverityInfo,
+			Detail: "key header mention redacted before model calls"})
+	}
+	out = loneKeyHeaderRe.ReplaceAllStringFunc(out, func(m string) string {
+		return "[REDACTED:private_key_header]"
+	})
 	return out, hits
 }
 
 // SanitizeSecrets masks secret-shaped text before any provider sees it.
 // Returns the masked copy and one hit per occurrence so the report can name
 // every redaction. Nothing is blocked: the file keeps being reviewed.
+// base64BodyRe recognizes a key-body line: a run of base64 characters long
+// enough that prose never produces it by accident.
+var base64BodyRe = regexp.MustCompile(`^[A-Za-z0-9+/=]{40,}`)
+
 func SanitizeSecrets(artifact string) (string, []LintHit) {
 	var hits []LintHit
 	// Whole-block masking first, on the raw text: blocks may be raw
@@ -107,15 +127,26 @@ func SanitizeSecrets(artifact string) (string, []LintHit) {
 	artifact, blockHits := maskKeyBlocks(artifact)
 	hits = append(hits, blockHits...)
 	lines := strings.Split(artifact, "\n")
-	// Mask whole PEM key blocks first: the base64 body between BEGIN and
-	// END is the actual key material — masking only the header line would
-	// still ship the private key to the provider. A block that never ends
-	// masks the rest of the artifact (fail closed over leaking).
+	// Mask whole PEM key blocks: the base64 body between BEGIN and END is
+	// the actual key material - masking only the header line would still
+	// ship the private key to the provider. A header followed by a real
+	// key body but no END masks the rest of the artifact (fail closed
+	// over leaking); a bare mention of the header form in prose loses
+	// only its own line, or a security spec talking about PEM would be
+	// silently truncated.
 	inKey := false
 	for i := range lines {
 		trimmed := strings.TrimSpace(lines[i])
 		if strings.HasPrefix(trimmed, "-----BEGIN") && strings.Contains(trimmed, "PRIVATE KEY-----") {
-			inKey = true
+			inKey = false
+			for j := i + 1; j < len(lines); j++ {
+				next := strings.TrimSpace(lines[j])
+				if next == "" {
+					continue
+				}
+				inKey = base64BodyRe.MatchString(next)
+				break
+			}
 			lines[i] = "[REDACTED:private_key_block]"
 			hits = append(hits, LintHit{Gate: CheckSecrets, Line: i + 1, Rule: "private_key_block",
 				Severity: SeverityInfo, Detail: "secret-shaped text redacted before model calls"})

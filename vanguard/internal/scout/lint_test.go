@@ -254,18 +254,20 @@ func TestMaskKeyBlocksPreservesLineNumbers(t *testing.T) {
 	}
 }
 
-// A BEGIN header with no END behind it (truncated JSON, tool output cut
-// mid-block) must fail closed: everything from the surviving header is key
-// body, not just the header line. Newline counts survive so line numbers
-// stay aligned.
+// A BEGIN header followed by a real key body but no END (truncated JSON,
+// tool output cut mid-block) must fail closed: everything from the
+// surviving header is key body, not just the header line. A bare MENTION
+// of the header form in prose loses only its own line — masking to the end
+// of a spec that talks about PEM would silently truncate the review.
+// Newline counts survive so line numbers stay aligned.
 func TestMaskKeyBlocksUnterminated(t *testing.T) {
 	begin := "-----BEGIN " + "RSA PRIVATE KEY-----"
-	truncated := "prefix\n" + begin + "\nMIIEpAIBAAKCAQEA7v\nline3\nline4\n"
+	truncated := "prefix\n" + begin + "\n" + strings.Repeat("MIIEpAIBAAKCAQEA7v4x", 5) + "\nline3\nline4\n"
 	out, hits := maskKeyBlocks(truncated)
 	if !strings.Contains(out, "[REDACTED:private_key_block]") {
 		t.Fatalf("unterminated block must be masked, got %q", out)
 	}
-	if strings.Contains(out, "MIIEpAIBAAKCAQEA7v") {
+	if strings.Contains(out, "MIIEpAIBAAKCAQEA7v4x") {
 		t.Fatalf("body after a lone BEGIN must not survive, got %q", out)
 	}
 	if strings.Contains(out, "line3") || strings.Contains(out, "line4") {
@@ -279,5 +281,18 @@ func TestMaskKeyBlocksUnterminated(t *testing.T) {
 	}
 	if len(hits) != 1 {
 		t.Fatalf("one hit for the unterminated block, got %+v", hits)
+	}
+
+	// A prose mention without a key body: only the header line is gone.
+	mention := "To store the key, write a " + begin + " header first.\nThen the body follows this sentence.\n"
+	mout, mhits := maskKeyBlocks(mention)
+	if !strings.Contains(mout, "Then the body follows this sentence.") {
+		t.Fatalf("prose after a bare header mention must survive, got %q", mout)
+	}
+	if !strings.Contains(mout, "[REDACTED:private_key_header]") {
+		t.Fatalf("the header mention itself must be masked, got %q", mout)
+	}
+	if len(mhits) != 1 {
+		t.Fatalf("one hit for the masked mention, got %+v", mhits)
 	}
 }
