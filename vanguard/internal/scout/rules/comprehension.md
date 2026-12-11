@@ -41,6 +41,11 @@ alone never stop the review.
   write out both readings.
 - CMPR-05 [MINOR] (UNASKED_GAP) Question you must answer to proceed that
   the artifact never asks or answers for a newcomer.
+- CMPR-06 [MAJOR] (MISSING_CONSTRAINT) Internal code without translation:
+  the text relies on an internal section number, chapter code, or milestone
+  tag (§6.5, P5, M0-M7) that a newcomer cannot resolve from the artifact
+  alone — quote the reference and state the plain-language meaning the
+  artifact should have carried next to it.
 
 Two guards, both absolute:
 - You do not know this project; you do know software. Flag only what is

@@ -29,6 +29,11 @@ not stop after the first finding.
   Do not flag goals, requirements, or future intent ("must handle X"); only
   claims the artifact presents as already true. Do not flag claims the
   artifact itself qualifies as estimates or assumptions.
+- CONS-07 [MINOR] (CONTRADICTION) Register or language drift: chat
+  pronouns, reminders, or conversational slang leak into the document, or
+  the same concept carries two languages or a half-translated calque —
+  quote both forms. Operative documents keep one register and one primary
+  language throughout.
 
 Scope guard: version skew the reader can detect and reconcile on the spot is
 MINOR at most. Report contradictions that force a wrong action or a stop. An
