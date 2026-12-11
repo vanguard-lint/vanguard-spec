@@ -42,7 +42,7 @@ Use it on documents whose drift matters: design docs, runbooks, agent-facing rul
 ### npm (recommended)
 
 ```sh
-npm install -g @vanguard-lint/vanguard
+npm install -g @vanguard-lint/vanguard-spec
 ```
 
 Installs the prebuilt Go binary for your platform through a thin JS launcher (Windows, macOS, Linux; Node ≥ 14). The npm package is a distribution shell only — the binary does all the work. Updates with `npm update -g @vanguard-lint/vanguard`.
