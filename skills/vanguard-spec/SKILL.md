@@ -60,7 +60,8 @@ zero LLM wiring; step 3 is only for council reviews.
 
 ```sh
 # 1. install (pick one):
-go install github.com/vanguard-lint/vanguard/cmd/vanguard@latest
+npm install -g @vanguard-lint/vanguard
+#    or go install github.com/vanguard-lint/vanguard/cmd/vanguard@latest
 #    or download a release asset from GitHub releases; release assets ship
 #    a .sha256 sidecar - verify it before running the binary
 
