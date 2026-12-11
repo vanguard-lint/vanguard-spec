@@ -70,3 +70,66 @@ jobs:
               -H "Accept: application/vnd.github+json" \
               -d @- \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/${release_id}" > /dev/null
+
+  npm:
+    # npm distribution of the same binaries (npm/vanguard/): stage the
+    # release assets into the per-platform packages, then publish platform
+    # packages first so the meta package's optionalDependencies resolve.
+    runs-on: ubuntu-latest
+    needs: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Stage release binaries into the platform packages
+        env:
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          # stage <goos> <goarch> <npm-suffix> [ext] — download the release
+          # asset and verify it against its published sha256 before staging.
+          stage() {
+            local goos="$1" goarch="$2" suffix="$3" ext="${4:-}"
+            local asset="vanguard-${version}-${goos}-${goarch}${ext}"
+            local out="npm/vanguard-${suffix}/bin/vanguard${ext}"
+            mkdir -p "npm/vanguard-${suffix}/bin"
+            curl -sfL "${base}/${asset}" -o "$out"
+            curl -sfL "${base}/${asset}.sha256" -o "${asset}.sha256"
+            echo "$(cut -d' ' -f1 "${asset}.sha256")  ${out}" | sha256sum -c - >/dev/null
+            rm -f "${asset}.sha256"
+          }
+          stage linux amd64 linux-x64
+          stage darwin amd64 darwin-x64
+          stage darwin arm64 darwin-arm64
+          stage windows amd64 win32-x64 .exe
+      - name: Publish the platform packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          for suffix in linux-x64 darwin-x64 darwin-arm64 win32-x64; do
+            dir="npm/vanguard-${suffix}"
+            jq --arg v "$version" '.version = $v' "$dir/package.json" > "$dir/package.json.tmp"
+            mv "$dir/package.json.tmp" "$dir/package.json"
+            npm publish "$dir" --access public
+          done
+      - name: Publish the meta package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=npm/vanguard
+          version="${GITHUB_REF_NAME#v}"
+          jq --arg v "$version" '.version = $v
+            | .optionalDependencies |= map_values($v)' \
+            "$dir/package.json" > "$dir/package.json.tmp"
+          mv "$dir/package.json.tmp" "$dir/package.json"
+          npm publish "$dir" --access public
