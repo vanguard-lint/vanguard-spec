@@ -39,22 +39,30 @@ Use it on documents whose drift matters: design docs, runbooks, agent-facing rul
 
 ## Install
 
-Requires Go 1.26+ (from source) or a prebuilt binary from [releases](https://github.com/vanguard-lint/vanguard-spec/releases).
+### npm (recommended)
+
+```sh
+npm install -g @vanguard-lint/vanguard
+```
+
+Installs the prebuilt Go binary for your platform through a thin JS launcher (Windows, macOS, Linux; Node ≥ 14). The npm package is a distribution shell only — the binary does all the work. Updates with `npm update -g @vanguard-lint/vanguard`.
 
 ### Prebuilt binary
 
-```sh
-curl -fsSL -o vanguard \
-  https://github.com/vanguard-lint/vanguard-spec/releases/latest/download/vanguard-0.2.0-linux-amd64
-chmod +x vanguard
-```
-
-Windows: download `vanguard-0.2.0-windows-amd64.exe` from the same release page. Every asset ships with a `.sha256` sidecar — verify before running.
+Grab a `vanguard-<version>-<goos>-<goarch>` asset (plus its `.sha256` sidecar — verify before running) from the [releases](https://github.com/vanguard-lint/vanguard-spec/releases) page.
 
 ### From source
 
 ```sh
 go install github.com/vanguard-lint/vanguard/cmd/vanguard@latest
+```
+
+### Skill for coding agents
+
+Wires the vanguard lifecycle into Claude Code, Codex, OpenCode, Cursor, and other agent-skills-compatible harnesses:
+
+```sh
+npx skills add vanguard-lint/vanguard-spec
 ```
 
 ## Quickstart
