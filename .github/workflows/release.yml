@@ -118,7 +118,10 @@ jobs:
             dir="npm/vanguard-${suffix}"
             jq --arg v "$version" '.version = $v' "$dir/package.json" > "$dir/package.json.tmp"
             mv "$dir/package.json.tmp" "$dir/package.json"
-            npm publish "$dir" --access public
+            # publish bare from inside the folder: "npm publish <dir>" hands
+            # the argument to the spec parser, which reads "npm/vanguard-x"
+            # as a GitHub owner/repo and dies on an ssh ls-remote.
+            ( cd "$dir" && npm publish --access public )
           done
       - name: Publish the meta package
         env:
@@ -132,4 +135,4 @@ jobs:
             | .optionalDependencies |= map_values($v)' \
             "$dir/package.json" > "$dir/package.json.tmp"
           mv "$dir/package.json.tmp" "$dir/package.json"
-          npm publish "$dir" --access public
+          ( cd "$dir" && npm publish --access public )
