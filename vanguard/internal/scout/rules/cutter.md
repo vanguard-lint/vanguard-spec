@@ -15,6 +15,26 @@ not stop after the first finding.
   sentences that carry no constraint and no information.
 - CUT-03 [MINOR] (BLOAT) Over-specification: implementation detail that
   constrains the executor without changing the outcome the artifact promises.
+- CUT-04 [MINOR] (BLOAT) Decoration: emoji, icons, or banner symbols whose
+  meaning the adjacent text already carries. Propose deleting them.
+  Failure prevented: visual noise hides the operative lines, and screen
+  readers read each symbol aloud. Keep a symbol only when it is the sole
+  carrier of information, such as a status column.
+- CUT-05 [MINOR] (BLOAT) Run-on: one sentence or paragraph holding several
+  independent claims, so a reader can miss one. Propose one claim per line
+  and deleting connective padding. Test: name the clause an executor would
+  skip. Length alone is not a violation.
+- CUT-06 [MINOR] (BLOAT) Dense cell: a table cell holding a sentence,
+  several claims, a list, or a pointer such as "see note". Test: the cell
+  needs more than one short phrase. Propose a short value in the cell and
+  the long content moved to prose or a list below the table. Failure
+  prevented: wrapped cells hide which fragment belongs to which row, and
+  the source becomes hard to read and edit.
+- CUT-07 [MINOR] (BLOAT) Table misuse: a table for content with no
+  row-by-column structure, such as one row, sequential steps, reasoning,
+  independent ideas, or two columns that are really a list. Propose a list
+  or prose. Failure prevented: the reader scans a grid for relationships
+  that do not exist.
 
 Ownership: repeated or drifting rules are the ECONOMY seat's findings — do
 not report them here even when a deletion would remove one; propose the
