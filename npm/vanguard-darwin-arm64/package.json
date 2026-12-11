@@ -1,0 +1,23 @@
+{
+  "name": "@vanguard-lint/vanguard-darwin-arm64",
+  "version": "0.0.0",
+  "description": "Platform binary for vanguard (darwin arm64)",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "bin/"
+  ],
+  "preferUnplugged": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vanguard-lint/vanguard-spec.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

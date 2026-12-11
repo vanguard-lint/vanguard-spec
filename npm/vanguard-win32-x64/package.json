@@ -1,0 +1,23 @@
+{
+  "name": "@vanguard-lint/vanguard-win32-x64",
+  "version": "0.0.0",
+  "description": "Platform binary for vanguard (win32 x64)",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin/"
+  ],
+  "preferUnplugged": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vanguard-lint/vanguard-spec.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

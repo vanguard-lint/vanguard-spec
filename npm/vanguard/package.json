@@ -1,0 +1,39 @@
+{
+  "name": "@vanguard-lint/vanguard",
+  "version": "0.0.0",
+  "description": "vanguard CLI — spec freshness enforcement and doc scouting; the npm package wraps the prebuilt Go binary",
+  "bin": {
+    "vanguard": "bin/vanguard.js"
+  },
+  "files": [
+    "bin/vanguard.js",
+    "scripts/install.js",
+    "scripts/update.js",
+    "scripts/version.js",
+    "scripts/platform.js"
+  ],
+  "scripts": {
+    "postinstall": "node scripts/install.js"
+  },
+  "vanguardConfig": {
+    "urlPattern": "https://github.com/vanguard-lint/vanguard-spec/releases/download/v{version}/vanguard-{version}-{os}-{arch}",
+    "checksumPattern": "https://github.com/vanguard-lint/vanguard-spec/releases/download/v{version}/vanguard-{version}-{os}-{arch}.sha256"
+  },
+  "optionalDependencies": {
+    "@vanguard-lint/vanguard-darwin-arm64": "0.0.0",
+    "@vanguard-lint/vanguard-darwin-x64": "0.0.0",
+    "@vanguard-lint/vanguard-linux-x64": "0.0.0",
+    "@vanguard-lint/vanguard-win32-x64": "0.0.0"
+  },
+  "engines": {
+    "node": ">=14"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vanguard-lint/vanguard-spec.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
