@@ -126,7 +126,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dir=npm/vanguard
+          dir=npm/vanguard-spec
           version="${GITHUB_REF_NAME#v}"
           jq --arg v "$version" '.version = $v
             | .optionalDependencies |= map_values($v)' \

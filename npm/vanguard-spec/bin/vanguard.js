@@ -68,7 +68,7 @@ if (require.main !== module) {
 const resolved = resolveNativeBinary();
 if (!resolved) {
   console.error(
-    "[ERROR] vanguard binary not found. Run: npm install -g @vanguard-lint/vanguard"
+    "[ERROR] vanguard binary not found. Run: npm install -g @vanguard-lint/vanguard-spec"
   );
   process.exit(1);
 }

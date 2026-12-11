@@ -1,11 +1,12 @@
 {
-  "name": "@vanguard-lint/vanguard",
+  "name": "@vanguard-lint/vanguard-spec",
   "version": "0.0.0",
   "description": "vanguard CLI — spec freshness enforcement and doc scouting; the npm package wraps the prebuilt Go binary",
   "bin": {
     "vanguard": "bin/vanguard.js"
   },
   "files": [
+    "README.md",
     "bin/vanguard.js",
     "scripts/install.js",
     "scripts/update.js",
