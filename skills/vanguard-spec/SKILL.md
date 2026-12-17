@@ -103,6 +103,22 @@ vanguard scout <your-draft>.md -f json                      # smoke-run on any m
   global default `**/*.md`. Globs use a closed syntax - no nested
   braces, no fused `**`, no `../` escapes.
 
+### Authoring the store
+
+When creating or extending `.vanguard/` (custom `vanguard.yaml` discovery
+or `bindings`, `x-vanguard` markdown schemas, binding cards, or YAML
+documents), read `references/authoring-store.md` before writing files.
+Key constraints that fail closed at load:
+
+- Every document declares `id` (equals filename without extension, unique
+  across the entire store including subdirectories) and `schema` (`none`
+  or `<name>` matching `.vanguard/schemas/<name>.schema.json`).
+- `vanguard.yaml` rejects unknown keys, anchors (`&`), aliases (`*`), and
+  merge keys (`<<`); `discovery.include` defaults to `["**/*.md"]` (add
+  `"**/*.yaml"` to track YAML documents).
+- Custom schemas enforce Markdown sections, heading depth, and bullet
+  citations via an `x-vanguard` block.
+
 ## Lifecycle: check, observe, and the lock
 
 - `vanguard check [doc-id]` - read-only, two phases (structure, then
@@ -142,6 +158,9 @@ Engine discipline - do not work around it:
   run it. Checking first is a necessary condition, not a sufficient
   one - the review cycle above gates the edit itself.
 - `check --strict` elevates unwatched and unobserved gaps to exit bit 8.
+- `check --run-bindings` executes allowlisted `bindings:` declared in
+  `vanguard.yaml` (via argv, never a shell); a failed binding sets exit
+  bit 16.
 - `observe --all` attests only currently unobserved documents - once
   after init, not a habit. `observe --prune` drops entries whose id is
   gone.
@@ -285,6 +304,7 @@ For the lifecycle half, gate CI on `check` exit codes the same way.
 ```sh
 vanguard init                                    # scaffold .vanguard/
 vanguard check [doc-id] --format json            # freshness two-phase (no LLM)
+vanguard check --run-bindings --format json      # check + run allowlisted bindings
 vanguard check --path DIR --format json          # reverse lookup before editing
 vanguard observe DOC-ID                          # attest: only lock-mutating command
 vanguard scout FILE -o report.json               # review one file, save JSON
