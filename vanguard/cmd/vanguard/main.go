@@ -202,9 +202,9 @@ func observeCmd() *cobra.Command {
 		noColor bool
 	)
 	cmd := &cobra.Command{
-		Use:   "observe <doc-id>",
-		Short: "attest a document — the only lockfile-mutating command",
-		Args:  cobra.MaximumNArgs(1),
+		Use:   "observe <doc-id> [<doc-id>...]",
+		Short: "attest one or more documents — the only lockfile-mutating command",
+		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Presentation knobs are read per run: the flag variable is
 			// bound at construction, but its parsed value only exists here.
@@ -217,10 +217,7 @@ func observeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			req := check.ObserveRequest{All: all, Prune: prune}
-			if len(args) == 1 {
-				req.DocID = args[0]
-			}
+			req := check.ObserveRequest{DocIDs: args, All: all, Prune: prune}
 			if atStr != "" {
 				at, parseErr := time.Parse(time.RFC3339, atStr)
 				if parseErr != nil {

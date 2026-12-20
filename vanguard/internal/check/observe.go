@@ -11,10 +11,11 @@ import (
 
 // ObserveRequest names what to attest.
 type ObserveRequest struct {
-	DocID string // required unless All or Prune
-	All   bool   // guarded bootstrap hatch: only the unobserved set
-	Prune bool   // standalone gc pass; cannot combine with the above
-	At    time.Time
+	DocID  string   // single doc id (kept for callers using the original field)
+	DocIDs []string // one or more explicit doc ids; cannot combine with All or Prune
+	All    bool     // guarded bootstrap hatch: only the unobserved set
+	Prune  bool     // standalone gc pass; cannot combine with the above
+	At     time.Time
 }
 
 // Observe attests documents — the only lockfile-mutating path. Preconditions
@@ -23,13 +24,29 @@ type ObserveRequest struct {
 // Refusals are per-document and differentiated by kind; a CAS conflict
 // aborts the whole run with no write.
 func (e *Engine) Observe(req ObserveRequest) (*Result, error) {
+	var ids []string
+	seen := map[string]bool{}
+	addID := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	addID(req.DocID)
+	for _, id := range req.DocIDs {
+		addID(id)
+	}
+
 	if req.Prune {
-		if req.DocID != "" || req.All {
+		if len(ids) > 0 || req.All {
 			return nil, usageError("--prune is a standalone invocation — it cannot combine with a doc id or --all")
 		}
 		return e.prune()
 	}
-	if req.DocID == "" && !req.All {
+	if req.All && len(ids) > 0 {
+		return nil, usageError("--all cannot combine with explicit doc ids — use --all for unobserved bootstrap or list ids explicitly")
+	}
+	if len(ids) == 0 && !req.All {
 		return nil, usageError("the document id is required — mass-attestation without --all is a usage error")
 	}
 
@@ -43,11 +60,13 @@ func (e *Engine) Observe(req ObserveRequest) (*Result, error) {
 			}
 		}
 	} else {
-		doc := docByID(e.Docs, req.DocID)
-		if doc == nil {
-			return nil, usageError("no document with id %q — documents live under .vanguard/docs/ and any declared doc_roots", req.DocID)
+		for _, id := range ids {
+			doc := docByID(e.Docs, id)
+			if doc == nil {
+				return nil, usageError("no document with id %q — documents live under .vanguard/docs/ and any declared doc_roots", id)
+			}
+			targets = append(targets, doc)
 		}
-		targets = []*docmodel.Doc{doc}
 	}
 
 	res := &Result{}
