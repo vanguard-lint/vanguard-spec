@@ -32,14 +32,22 @@ const (
 	StatusUnobserved = "unobserved"
 )
 
+// DriftCommit pairs a full commit OID with its first-line subject for
+// `vanguard check --show-drift`.
+type DriftCommit struct {
+	SHA     string `json:"sha" yaml:"sha"`
+	Subject string `json:"subject,omitempty" yaml:"subject,omitempty"`
+}
+
 // Document is one per-document envelope entry.
 type Document struct {
-	Doc                string      `json:"doc" yaml:"doc"`
-	Target             string      `json:"target,omitempty" yaml:"target,omitempty"`
-	Status             string      `json:"status,omitempty" yaml:"status,omitempty"`
-	TriggeredWatches   []string    `json:"triggered_watches,omitempty" yaml:"triggered_watches,omitempty"`
-	ChangedPaths       []string    `json:"changed_paths,omitempty" yaml:"changed_paths,omitempty"`
-	IntroducingCommits []string    `json:"introducing_commits,omitempty" yaml:"introducing_commits,omitempty"`
+	Doc                string        `json:"doc" yaml:"doc"`
+	Target             string        `json:"target,omitempty" yaml:"target,omitempty"`
+	Status             string        `json:"status,omitempty" yaml:"status,omitempty"`
+	TriggeredWatches   []string      `json:"triggered_watches,omitempty" yaml:"triggered_watches,omitempty"`
+	ChangedPaths       []string      `json:"changed_paths,omitempty" yaml:"changed_paths,omitempty"`
+	IntroducingCommits []string      `json:"introducing_commits,omitempty" yaml:"introducing_commits,omitempty"`
+	DriftCommits       []DriftCommit `json:"drift_commits,omitempty" yaml:"drift_commits,omitempty"`
 	DocumentChanged    bool        `json:"document_changed,omitempty" yaml:"document_changed,omitempty"`
 	AnchorOrphaned     bool        `json:"anchor_orphaned,omitempty" yaml:"anchor_orphaned,omitempty"`
 	AnchorRecovered    bool        `json:"anchor_recovered,omitempty" yaml:"anchor_recovered,omitempty"`

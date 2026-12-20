@@ -83,6 +83,18 @@ func renderText(env *Envelope) string {
 			for _, v := range d.Violations {
 				fmt.Fprintf(&b, "\n         %s: %s", v.Rule, v.Message)
 			}
+			if len(d.DriftCommits) > 0 {
+				if len(d.ChangedPaths) > 0 {
+					fmt.Fprintf(&b, "\n         paths: %s", strings.Join(d.ChangedPaths, ", "))
+				}
+				for _, dc := range d.DriftCommits {
+					if dc.Subject != "" {
+						fmt.Fprintf(&b, "\n         drift: %s %s", short(dc.SHA), dc.Subject)
+					} else {
+						fmt.Fprintf(&b, "\n         drift: %s", short(dc.SHA))
+					}
+				}
+			}
 			for _, h := range d.Hints {
 				fmt.Fprintf(&b, "\n         → %s", h)
 			}

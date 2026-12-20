@@ -80,7 +80,26 @@ type Selection struct {
 	Strict          bool
 	FailOnAffected  bool
 	RunBindings     bool
+	ShowDrift       bool
 	MaxRecoveryWalk int
+}
+
+const maxDriftCommits = 20
+
+func resolveDriftCommits(prov provider.Provider, commits []string) []DriftCommit {
+	if len(commits) == 0 || prov == nil {
+		return nil
+	}
+	start := 0
+	if len(commits) > maxDriftCommits {
+		start = len(commits) - maxDriftCommits
+	}
+	out := make([]DriftCommit, 0, len(commits)-start)
+	for _, oid := range commits[start:] {
+		subj, _ := prov.CommitSubject(oid)
+		out = append(out, DriftCommit{SHA: oid, Subject: subj})
+	}
+	return out
 }
 
 // staleBit returns the exit-bit contribution of one document's staleness
@@ -201,14 +220,14 @@ func (e *Engine) evaluate(doc *docmodel.Doc, sel Selection) (Document, bool) {
 		// never a status.
 		d.Bindings = e.BindingsFor(doc.ID, doc.Bindings)
 	}
-	return e.evaluateObserved(doc, entry, &d, sel.MaxRecoveryWalk), true
+	return e.evaluateObserved(doc, entry, &d, sel.MaxRecoveryWalk, sel.ShowDrift), true
 }
 
 // evaluateObserved computes the freshness chain for a document with a
 // baseline: stale (any condition) > dirty (only uncommitted churn) > fresh.
 // Every target-side question routes through the document's own provider —
 // the store provider never answers a question about code.
-func (e *Engine) evaluateObserved(doc *docmodel.Doc, entry lockfile.Entry, d *Document, maxWalk int) Document {
+func (e *Engine) evaluateObserved(doc *docmodel.Doc, entry lockfile.Entry, d *Document, maxWalk int, showDrift bool) Document {
 	stale := false
 	prov := e.ProvFor(doc.Target)
 
@@ -267,6 +286,9 @@ func (e *Engine) evaluateObserved(doc *docmodel.Doc, entry lockfile.Entry, d *Do
 				// stale, it names what touched the scope.
 				d.ChangedPaths = changed
 				d.IntroducingCommits = commits
+				if showDrift {
+					d.DriftCommits = resolveDriftCommits(prov, commits)
+				}
 			}
 			if stalePaths {
 				stale = true
@@ -535,12 +557,16 @@ func (e *Engine) checkRange(sel Selection) (*Result, error) {
 			continue
 		}
 		env.AffectedInRange = append(env.AffectedInRange, doc.ID)
-		env.Documents = append(env.Documents, Document{
+		docEntry := Document{
 			Doc:                doc.ID,
 			Target:             doc.Target,
 			ChangedPaths:       changed,
 			IntroducingCommits: commits,
-		})
+		}
+		if sel.ShowDrift {
+			docEntry.DriftCommits = resolveDriftCommits(prov, commits)
+		}
+		env.Documents = append(env.Documents, docEntry)
 	}
 	sortStrings(env.AffectedInRange)
 	sortDocs(env.Documents)

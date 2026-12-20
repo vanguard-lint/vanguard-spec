@@ -105,6 +105,7 @@ func checkCmd() *cobra.Command {
 		output         string
 		nowStr         string
 		runBindings    bool
+		showDrift      bool
 		maxRecovery    int
 		failOnAffected bool
 		noColor        bool
@@ -137,6 +138,7 @@ func checkCmd() *cobra.Command {
 				Strict:          strict,
 				FailOnAffected:  failOnAffected,
 				RunBindings:     runBindings,
+				ShowDrift:       showDrift,
 				MaxRecoveryWalk: maxRecovery,
 			}
 			var mode string
@@ -184,6 +186,7 @@ func checkCmd() *cobra.Command {
 	cmd.Flags().StringVar(&output, "output", "", "write the result to a file instead of stdout")
 	cmd.Flags().StringVar(&nowStr, "now", "", "override the wall clock (RFC3339) for review_after determinism")
 	cmd.Flags().BoolVar(&runBindings, "run-bindings", false, "execute the allowlisted bindings for the documents in scope")
+	cmd.Flags().BoolVar(&showDrift, "show-drift", false, "include introducing commit subjects and changed paths for drifted documents")
 	cmd.Flags().IntVar(&maxRecovery, "max-recovery-walk", 1000, "bound for the first-parent recovery walk")
 	cmd.Flags().BoolVar(&failOnAffected, "fail-on-affected", false, "range mode: set exit bit 32 when affected_in_range is non-empty")
 	cmd.Flags().BoolVar(&noColor, "no-color", false, "disable ANSI styling in the pretty format (also via the NO_COLOR env)")

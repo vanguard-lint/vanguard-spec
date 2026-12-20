@@ -60,6 +60,9 @@ type Provider interface {
 	// FileStatus reports the worktree status of one path: "clean" or a
 	// git status word (git mode; "clean" in hash mode).
 	FileStatus(rel string) (string, error)
+	// CommitSubject returns the first line of the commit message for oid
+	// (git mode; "" in hash mode). Pure embedded ODB read.
+	CommitSubject(oid string) (string, error)
 }
 
 // GitProvider serves a target with a local .git.
@@ -907,6 +910,19 @@ func walkAll(t *object.Tree, prefix, storeDir string, exclusions map[string]bool
 	return out, nil
 }
 
+// CommitSubject returns the trimmed first line of the commit message for oid.
+func (g *GitProvider) CommitSubject(oid string) (string, error) {
+	c, err := g.repo.CommitObject(plumbing.NewHash(oid))
+	if err != nil {
+		return "", err
+	}
+	msg := strings.TrimSpace(c.Message)
+	if idx := strings.IndexByte(msg, '\n'); idx >= 0 {
+		msg = strings.TrimSpace(msg[:idx])
+	}
+	return msg, nil
+}
+
 // HashProvider serves a plain directory: content hashing, scope_snapshot,
 // no attribution, no dirty concept.
 type HashProvider struct {
@@ -1010,6 +1026,8 @@ func (h *HashProvider) ChangedPathsBetween(_, _ string) ([]string, error) {
 }
 
 func (h *HashProvider) FileStatus(string) (string, error) { return "clean", nil }
+
+func (h *HashProvider) CommitSubject(string) (string, error) { return "", nil }
 
 func (h *HashProvider) HeadState() (bool, bool, error) { return false, false, nil }
 
