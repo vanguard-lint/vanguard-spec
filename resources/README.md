@@ -8,13 +8,19 @@ Start with a decision someone needs to make. If an existing document answers it,
 | --- | --- |
 | Which user outcome must survive a rewrite? | [Feature contract](design/feature-contract.md) |
 | Who owns each boundary and failure? | [System design](design/system-design.md) |
+| Which irreversible architectural constraints are still in force? | [Architecture decisions](design/architecture-decisions.md) |
 | What can an existing client rely on? | [API compatibility](contracts/api-contract.md) |
 | What happens to delayed or duplicate messages? | [Event delivery](contracts/event-delivery.md) |
+| Which environment variables, flags and defaults are safe to change? | [Configuration contract](contracts/configuration-contract.md) |
 | Which schema and indexes support each access path? | [Storage model](data/storage-model.md) |
 | Can old and new writers coexist safely? | [Online migration](data/online-migration.md) |
+| Which data is sensitive, how long may it live and how is deletion proved? | [Data retention](data/data-retention.md) |
 | What would disprove equivalence? | [Behavioral parity](assurance/behavior-parity.md) |
 | Who can act on which resource? | [Access control](assurance/access-control.md) |
+| What attacks must the design block, and what residual risk is accepted? | [Threat model](assurance/threat-model.md) |
 | When should reliability change a release decision? | [Service objectives](operations/service-objectives.md) |
+| What load, latency, memory and cost bounds must the service hold? | [Capacity and performance budget](operations/capacity-budget.md) |
+| Which signals prove the service is healthy, and which alerts page a human? | [Observability contract](operations/observability.md) |
 | How can on-call restore service safely? | [Operational runbook](operations/runbook.md) |
 | How do we know a restore is safe to serve? | [Data recovery](operations/recovery.md) |
 | When can a change expand or roll back? | [Rollout and rollback](operations/rollout.md) |
@@ -42,3 +48,5 @@ When a watched input changes, inspect the diff and rerun the relevant checks. Co
 - [GitLab migration guidance](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/) illustrates why column removal needs compatibility across releases.
 - [Google SRE Workbook](https://sre.google/workbook/implementing-slos/) connects user-facing indicators to budget decisions in the service objectives guide.
 - [PostgreSQL continuous archiving](https://www.postgresql.org/docs/current/continuous-archiving.html) illustrates the dependencies between backups and replay that the recovery guide asks teams to verify.
+- [OWASP Threat Modeling Process](https://owasp.org/www-community/Threat_Modeling_Process) informs the separation between trust-boundary threat models and role-level access-control rules.
+- [Prometheus instrumentation best practices](https://prometheus.io/docs/practices/naming/) motivate pinning metric names and label cardinality bounds in an observability contract.
