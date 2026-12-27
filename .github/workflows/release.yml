@@ -102,6 +102,9 @@ jobs:
             curl -sfL "${base}/${asset}.sha256" -o "${asset}.sha256"
             echo "$(cut -d' ' -f1 "${asset}.sha256")  ${out}" | sha256sum -c - >/dev/null
             rm -f "${asset}.sha256"
+            # curl writes 0644 and npm keeps the mode, so without this the
+            # installed binary fails to start with EACCES on Linux and macOS.
+            chmod 755 "$out"
           }
           stage linux amd64 linux-x64
           stage darwin amd64 darwin-x64
@@ -118,6 +121,11 @@ jobs:
             dir="npm/vanguard-${suffix}"
             jq --arg v "$version" '.version = $v' "$dir/package.json" > "$dir/package.json.tmp"
             mv "$dir/package.json.tmp" "$dir/package.json"
+            # A published version cannot be replaced: check the packed mode
+            # (493 = 0755) before the upload, not after.
+            ( cd "$dir" && npm pack --dry-run --json ) \
+              | jq -e 'any(.[0].files[]; (.path | startswith("bin/vanguard")) and .mode == 493)' > /dev/null \
+              || { echo "release: ${dir} would ship a binary that is not executable" >&2; exit 1; }
             # publish bare from inside the folder: "npm publish <dir>" hands
             # the argument to the spec parser, which reads "npm/vanguard-x"
             # as a GitHub owner/repo and dies on an ssh ls-remote.
